@@ -2,7 +2,8 @@
 #
 # Host targets run inside the Nix dev shell (flake.nix) automatically unless
 # you are already in it (direnv) or Nix is not installed.
-# Firmware targets use the pinned ESP-IDF from scripts/setup-idf.sh.
+# Firmware targets use the pinned ESP-IDF installed by `make idf-setup`, and also
+# run inside the dev shell (ESP-IDF 6 expects cmake/ninja on PATH).
 
 SHELL := /bin/bash
 .DEFAULT_GOAL := help

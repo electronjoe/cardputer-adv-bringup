@@ -12,11 +12,14 @@ The same portable app runs in two places:
 
 Most work should be done and checked in the simulator, which takes seconds. Hardware is only for checking the parts the simulator can't model.
 
+**Hardware status:** the firmware builds, but it has not yet run on a real device. Don't describe any hardware behaviour as working unless it has been checked on a device and recorded in `resources/HARDWARE.md` with status **hw**.
+
 ## Commands
 
 | Command | What | When |
 |---|---|---|
-| `make check-fast` | boundary lint, clang-format check, host build (UBSan), unit + e2e tests | **before saying any change is done** |
+| `make check-fast` | boundary lint, clang-format check, host build with sanitizers, unit + e2e tests | **before saying any change is done** |
+| `make e2e` | only the e2e scenario tests | while iterating on the UI |
 | `make check` | `check-fast` + firmware build | before committing anything that touches `src/` or `firmware/` |
 | `make snapshot` | render every scenario to `out/*.png` and `out/*@4x.png` | to see the screen |
 | `make goldens` | accept the current renders as the golden images | only after looking at them (see below) |
@@ -25,7 +28,7 @@ Most work should be done and checked in the simulator, which takes seconds. Hard
 | `make idf-setup` | install the pinned ESP-IDF (`.idf-version`) | once per machine, and after `nix flake update` |
 | `scripts/fetch-resources.sh` | download datasheets into `resources/vendor/` | once per checkout |
 
-`make` runs host tools inside the Nix dev shell (`flake.nix`) automatically.
+`make` runs host tools inside the Nix dev shell (`flake.nix`) automatically. It does the same for firmware targets, because ESP-IDF 6 expects cmake and ninja on PATH.
 
 ## Layout
 
@@ -72,5 +75,8 @@ snapshot name       # render -> name.png, compared to test/e2e/goldens/name.png
 
 - **ASan on macOS:** ASan from Nix's LLVM deadlocks at startup on macOS 26. macOS host builds therefore use UBSan only, and Linux CI runs ASan + UBSan.
 - **M5GFX on desktop:** it needs a platform backend to compile. Linux uses its framebuffer backend; macOS uses SDL2. Nix's SDL2 is sdl2-compat, which aborts at startup on Linux when SDL3 can't load. Tests only draw into an `M5Canvas` and never open a window or device. M5GFX is built without sanitizers because it does intentional misaligned stores.
-- **Golden images are byte-exact.** Our PNG writer is deterministic, so any pixel change fails the test.
+- **The M5GFX display class isn't in the host build.** `third_party/M5GFX/src/M5GFX.cpp` (the `M5GFX` class, i.e. `M5.Display`) is left out of the host build. App code draws only into the `lgfx::LGFX_Sprite&` it is given, and only `firmware/` touches the real display.
+- **Golden images are byte-exact.** Our PNG writer is deterministic, so any pixel change fails the test. Renders are identical on macOS (clang) and Linux (gcc). If a golden fails only in CI, download the `screens` artifact and compare.
+- **ESP-IDF's Python follows the dev shell.** `make idf-setup` builds ESP-IDF's Python environment from the dev shell's Python. If `make fw` says the Python environment is missing (for example after `nix flake update`), re-run `make idf-setup`.
+- **Two places pin ESP-IDF.** `.idf-version` and the CI container tag in `.github/workflows/ci.yml` must match.
 - **Recovering a device:** if a bad firmware breaks USB, enter download mode. Power switch OFF, hold G0, plug in USB-C, then release.

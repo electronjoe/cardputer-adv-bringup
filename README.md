@@ -13,27 +13,55 @@ A template for new [M5Stack Cardputer ADV](https://docs.m5stack.com/en/core/Card
 
 ![hello screen](test/e2e/goldens/hello_boot.png)
 
+## Status
+
+- **Simulator and tests:** pass on macOS and Linux. The golden images are byte-identical on both.
+- **Firmware:** builds cleanly in CI and locally.
+- **Hardware:** the firmware has **not yet run on a real Cardputer ADV**. The pins and keyboard decoding come from M5Stack's docs and library source. What still needs confirming on a device is the checklist at the bottom of [resources/HARDWARE.md](resources/HARDWARE.md).
+
+## Prerequisites
+
+- **[Nix](https://nixos.org) with flakes enabled.** It provides cmake, ninja, clang-format, Python and pdftotext (plus SDL2 on macOS). `make` enters the dev shell by itself.
+  - Optional: with [direnv](https://direnv.net) and nix-direnv, run `direnv allow` once. The shell then loads when you `cd` in, after a slow first load that builds a cache.
+  - Without Nix: install cmake, ninja, pkg-config, clang-format and Python ≥ 3.10 yourself (plus SDL2 on macOS). `make` uses whatever is on your PATH.
+- **Disk:** about 2 GB for ESP-IDF, in `~/esp` and `~/.espressif`. Only needed for firmware builds.
+
 ## Quick start
 
 ```sh
 git clone --recursive https://github.com/electronjoe/cardputer-adv-bringup
 cd cardputer-adv-bringup
 
-make check-fast     # host build + unit and e2e tests (uses the Nix dev shell)
+make check-fast     # host build + unit and e2e tests
 make snapshot       # writes out/*.png and out/*@4x.png
 
-make idf-setup         # once: installs the ESP-IDF version in .idf-version
-make fw                # build firmware
-make flash monitor     # with the Cardputer plugged in
+make idf-setup      # once: installs the ESP-IDF version in .idf-version
+make fw             # build firmware
+make flash monitor  # with the Cardputer plugged in
 ```
 
-**Without Nix:** install cmake, ninja, pkg-config, clang-format (and SDL2 on macOS) yourself. `make` uses them from your PATH.
+Run `make help` to list every target. If you cloned without `--recursive`, run `git submodule update --init` first.
 
 ## Starting a new project from this template
 
 1. On GitHub, click **Use this template**, then clone the new repo with `--recursive`.
-2. Rename the project in `firmware/CMakeLists.txt` (`project(...)`) and update this README.
-3. Replace the hello app in `src/app/`. Keep `make check-fast` green as you go.
+2. Rename the project in `firmware/CMakeLists.txt` (`project(...)`). Update this README and the copyright line in `LICENSE`.
+3. Replace the hello app in `src/app/`, plus its scenarios and goldens in `test/e2e/`. Keep `make check-fast` green as you go.
+
+## Updating pinned versions
+
+| What | Where it's pinned | How to bump |
+|---|---|---|
+| ESP-IDF | `.idf-version` **and** the `espressif/idf:` image tag in `.github/workflows/ci.yml` | change both, then run `make idf-setup && make check` |
+| M5GFX / M5Unified | git submodules in `third_party/` | `git -C third_party/M5GFX checkout <tag>` (same for M5Unified), then `make check` |
+| Host tools | `flake.lock` | `nix flake update`, then `make idf-setup` (ESP-IDF's Python environment follows the dev shell's Python), then `make check` |
+| Datasheets | checksums in `resources/manifest.tsv` | `scripts/fetch-resources.sh` warns on upstream changes; review them, then run it with `--pin` |
+
+## CI
+
+Every push runs two jobs in `.github/workflows/ci.yml`:
+- **Host build and tests on Linux,** under ASan and UBSan. It uploads the rendered screens as the `screens` artifact.
+- **Firmware build** in Espressif's Docker image. It uploads the `.bin` files and `flasher_args.json` as the `firmware` artifact.
 
 ## Layout
 

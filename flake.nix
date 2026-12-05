@@ -18,12 +18,12 @@
             poppler-utils  # pdftotext, for resources/
             python3        # ESP-IDF's installer and scripts
             git
-          ] ++ pkgs.lib.optionals pkgs.stdenv.isDarwin [
+          ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isDarwin [
             # M5GFX's macOS desktop backend (tests still draw headless into
             # M5Canvas). Linux uses M5GFX's framebuffer backend instead.
             SDL2
           ];
-          # ESP-IDF itself is not from Nix: scripts/setup-idf.sh installs the
+          # ESP-IDF itself is not from Nix: `make idf-setup` (scripts/setup-idf.sh) installs the
           # pinned version (see .idf-version) with Espressif's own installer.
           shellHook = ''
             export IDF_TOOLS_PATH="''${IDF_TOOLS_PATH:-$HOME/.espressif}"
