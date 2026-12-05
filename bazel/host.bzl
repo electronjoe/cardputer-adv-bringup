@@ -1,9 +1,9 @@
 """Repositories that expose tools from the Nix dev shell (or the host) to Bazel.
 
 These are deliberately not hermetic: they wrap whatever the dev shell puts on
-PATH / PKG_CONFIG_PATH, just like CMakeLists.txt does. They are re-evaluated when
-those variables change (for example after `nix flake update`), so the Nix
-store paths they point at end up in Bazel's cache keys.
+PATH / PKG_CONFIG_PATH. They are re-evaluated when those variables change (for
+example after `nix flake update`), so the Nix store paths they point at end up
+in Bazel's cache keys.
 """
 
 def _sdl2_impl(rctx):

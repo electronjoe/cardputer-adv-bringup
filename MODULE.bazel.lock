@@ -203,7 +203,7 @@
   "moduleExtensions": {
     "//bazel:host.bzl%host": {
       "general": {
-        "bzlTransitiveDigest": "mbd1ZnDB1QCEHrbdVBOxR7ZSD72a6I1mSQf3XweHku4=",
+        "bzlTransitiveDigest": "qoM0YSKgcWNPGaXW29yHXYWN9EIICANocEgLzISIexk=",
         "usagesDigest": "M8FItO42gnDYxqdHOf03rl6cBSlXcG1h1jUyPQ5mCWc=",
         "recordedInputs": [],
         "generatedRepoSpecs": {

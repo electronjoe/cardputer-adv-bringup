@@ -1,13 +1,14 @@
 # Bazel build: notes and findings
 
-The Bazel build (`MODULE.bazel`, `BUILD.bazel` files, `.bazelrc`) was added to
-replace the CMake host build. Firmware stays on ESP-IDF. This page records how
-the port matched CMake and what it turned up. For the toolchain and its
-options, see [TOOLCHAIN.md](TOOLCHAIN.md).
+The host build (`MODULE.bazel`, `BUILD.bazel` files, `.bazelrc`) replaced a
+CMake build. The two ran side by side in CI until both were green on macOS and
+Linux, then the CMake one was removed. The firmware stays on ESP-IDF. This page
+records how the port matched CMake and what it turned up. For the toolchain
+and its options, see [TOOLCHAIN.md](TOOLCHAIN.md).
 
 ## Targets
 
-| Bazel | Was (CMake / make) |
+| Bazel | Was (CMake / make, before the switch) |
 |---|---|
 | `@m5gfx` (from `third_party/m5gfx.BUILD`) | `m5gfx` static library |
 | `//src/hal`, `//src/drivers`, `//src/app`, `//src/sim` | `app`, `sim` (hal and drivers were header-only via `-Isrc`) |
@@ -17,9 +18,10 @@ options, see [TOOLCHAIN.md](TOOLCHAIN.md).
 | `//scripts:check_boundaries`, `//scripts:check_format` | `make boundaries`, `make format-check` |
 | `bazel run //test/e2e:update_goldens` / `:snapshot` | `make goldens` / `make snapshot` |
 | `bazel run //firmware` | `make fw` (a wrapper; still idf.py) |
+| `make check-fast`, `make e2e`, `make snapshot`, `make goldens` | same names, now wrapping Bazel |
 | `@host_sdl2`, `@host_tools` (`bazel/host.bzl`) | `pkg_check_modules(SDL2)`, clang-format on PATH |
 
-## What matches
+## What matched
 
 - The same compiler on each OS (the dev shell's), `-std=gnu++17`, a debug
   build, and `-Wall -Wextra -Werror` on our code.
@@ -28,9 +30,9 @@ options, see [TOOLCHAIN.md](TOOLCHAIN.md).
   platform defines (`LGFX_SDL` / `LGFX_LINUX_FB`), `-w -fno-sanitize=all`, and
   `-isystem` headers.
 - The golden PNGs stayed byte-identical. `update_goldens` rewrote them with the
-  same bytes.
+  same bytes, and the e2e tests passed on macOS (clang) and Linux CI (gcc).
 
-## What differs
+## What changed
 
 - **Stricter dependencies.** Each library declares its dependencies, and
   actions run in a sandbox, so a file can only include headers from targets it
@@ -49,6 +51,10 @@ options, see [TOOLCHAIN.md](TOOLCHAIN.md).
   `MACOSX_DEPLOYMENT_TARGET`. CMake followed the shell automatically.
 - **Test timeout.** Tests are `size = "small"` (60 s); CTest used 20 s.
 - **No switch to turn sanitizers off.** CMake had `-DSANITIZE=`.
+- **No `compile_commands.json`.** CMake exported one for clangd. Bazel can do
+  the same with hedron_compile_commands, which isn't set up yet.
+- **The first run is slower:** about 45 s to fetch Bazel and its rules. After
+  that it is about as fast as CMake, and it caches more.
 
 ## Findings from the port
 

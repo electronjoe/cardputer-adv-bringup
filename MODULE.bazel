@@ -1,4 +1,4 @@
-# Bazel build of the host simulator and tests. Mirrors CMakeLists.txt.
+# Bazel build of the host simulator and tests. (The firmware is ESP-IDF.)
 #
 #   bazel test //...                         # = make check-fast
 #   bazel run //test/e2e:update_goldens      # = make goldens
@@ -24,7 +24,7 @@ use_repo(host, "host_sdl2", "host_tools")
 # M5GFX and M5Unified stay git submodules in third_party/ for now, because the
 # ESP-IDF firmware build uses the same checkout. @m5gfx wraps the submodule in
 # place. Being an external repo, its headers are -isystem (external_include_paths
-# in .bazelrc), like CMake's SYSTEM include.
+# in .bazelrc), so our -Werror doesn't apply to them.
 new_local_repository = use_repo_rule("@bazel_tools//tools/build_defs/repo:local.bzl", "new_local_repository")
 
 new_local_repository(

@@ -28,7 +28,7 @@ Most work should be done and checked in the simulator, which takes seconds. Hard
 | `make idf-setup` | install the pinned ESP-IDF (`.idf-version`) | once per machine, and after `nix flake update` |
 | `scripts/fetch-resources.sh` | download datasheets into `resources/vendor/` | once per checkout |
 
-**Bazel (being evaluated alongside CMake):** inside the dev shell, `bazel test //...` does what `make check-fast` does. `bazel run //test/e2e:update_goldens` matches `make goldens`, `bazel run //test/e2e:snapshot` matches `make snapshot`, and `bazel run //firmware` runs `make fw`. Toolchain notes are in `bazel/TOOLCHAIN.md`. Keep both builds green until CMake is retired.
+**The host build is Bazel.** The `make` host targets wrap it. Inside the dev shell you can call it directly: `bazel test //...` (= `make check-fast`), `bazel test //test/e2e:<scenario>`, `bazel run //test/e2e:snapshot`, `bazel run //test/e2e:update_goldens` (= `make goldens`, same rules apply). The firmware stays on ESP-IDF; `bazel run //firmware` just runs `make fw`. Toolchain notes are in `bazel/TOOLCHAIN.md`; how the build is laid out and why is in `bazel/README.md`.
 
 `make` runs host tools inside the Nix dev shell (`flake.nix`) automatically. It does the same for firmware targets, because ESP-IDF 6 expects cmake and ninja on PATH.
 
@@ -40,6 +40,7 @@ src/app/              portable app + keymap (compiled into both host and firmwar
 src/drivers/          pure hardware logic with no I/O (e.g. TCA8418 event decoding), host-tested
 src/sim/              host HAL fakes, PNG writer/reader, scenario runner, cardputer-sim CLI
 firmware/             ESP-IDF project: real HAL implementations + app_main
+bazel/                Bazel helpers (host tools, copts), toolchain notes
 test/unit/            test_*.cpp (tiny built-in harness, test/unit/check.hpp)
 test/e2e/             *.scenario scripts + goldens/*.png
 resources/            HARDWARE.md (facts with sources), INDEX.md, manifest.tsv
@@ -81,7 +82,9 @@ snapshot name       # render -> name.png, compared to test/e2e/goldens/name.png
 - **Golden images are byte-exact.** Our PNG writer is deterministic, so any pixel change fails the test. Renders are identical on macOS (clang) and Linux (gcc). If a golden fails only in CI, download the `screens` artifact and compare.
 - **ESP-IDF's Python follows the dev shell.** `make idf-setup` builds ESP-IDF's Python environment from the dev shell's Python. If `make fw` says the Python environment is missing (for example after `nix flake update`), re-run `make idf-setup`.
 - **Bazel e2e output paths.** On a failed e2e test the FAIL message prints a sandbox path that is gone once the test ends. The renders and `.diff.png` files are in `bazel-testlogs/test/e2e/<scenario>/test.outputs/`.
-- **Bazel lint sees only declared files.** `//scripts:check_boundaries` and `//scripts:check_format` cover the `.cpp`/`.hpp` files in directories that have a `BUILD.bazel`. A new source directory needs a BUILD file, with a `cc_files` filegroup added to `scripts/BUILD.bazel`.
+- **Bazel only sees declared files.** Each directory of code has a `BUILD.bazel`. A target can only include headers from the targets it depends on. `//scripts:check_boundaries` and `//scripts:check_format` cover the `.cpp`/`.hpp` files in the `cc_files` filegroups listed in `scripts/BUILD.bazel`. A new source directory needs a BUILD file and an entry there.
+- **Extra warnings.** Bazel's toolchain adds `-Wthread-safety`, `-Wself-assign` and `-Wunused-but-set-parameter` on top of our `-Wall -Wextra -Werror`. Fix them; don't silence them.
+- **No compile_commands.json.** The CMake build exported one for clangd; Bazel doesn't by default (hedron_compile_commands could add it).
 - **Shell scripts under `bazel test` see symlinks.** Runfiles are symlinks, which `grep -r` silently skips. Use `find -L` to list the files (see `scripts/check-boundaries.sh`).
 - **Two places pin ESP-IDF.** `.idf-version` and the CI container tag in `.github/workflows/ci.yml` must match.
 - **Recovering a device:** if a bad firmware breaks USB, enter download mode. Power switch OFF, hold G0, plug in USB-C, then release.

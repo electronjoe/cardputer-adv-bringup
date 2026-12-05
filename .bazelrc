@@ -1,11 +1,11 @@
-# Bazel settings for the host build. Mirrors CMakeLists.txt; run inside the
-# Nix dev shell (direnv or `nix develop`).
+# Bazel settings for the host build. Run inside the Nix dev shell (direnv or
+# `nix develop`); `make` does that for you.
 
 common --enable_platform_specific_config
 
 # --- Toolchain ---------------------------------------------------------------
 # Bazel's auto-configured C++ toolchain (registered by rules_cc), fed by the dev
-# shell's CC: Nix clang on macOS, Nix gcc on Linux, same as the CMake build.
+# shell's CC: Nix clang on macOS, Nix gcc on Linux.
 # Since Bazel 9, macOS only auto-configures this Unix toolchain when asked;
 # otherwise it expects apple_support's Xcode toolchain. Not hermetic: see
 # bazel/TOOLCHAIN.md.
@@ -14,15 +14,14 @@ common --repo_env=BAZEL_USE_LEGACY_MACOS_TOOLCHAIN=1
 # environment (set by the dev shell); Bazel strips them from actions unless told.
 build:macos --action_env=MACOSX_DEPLOYMENT_TARGET --action_env=SDKROOT --action_env=DEVELOPER_DIR
 # The toolchain defaults to -mmacosx-version-min=10.11, which current libc++
-# rejects. Match the dev shell's MACOSX_DEPLOYMENT_TARGET (what CMake uses).
+# rejects. Match the dev shell's MACOSX_DEPLOYMENT_TARGET.
 build:macos --macos_minimum_os=14.0 --host_macos_minimum_os=14.0
 
-# CMAKE_CXX_STANDARD 17 (CMake's default CXX_EXTENSIONS makes it gnu++17),
-# CMAKE_BUILD_TYPE Debug.
+# GNU C++17 (what the old CMake build used) and a debug build.
 build --cxxopt=-std=gnu++17 --host_cxxopt=-std=gnu++17
 build --compilation_mode=dbg
 # Headers from external repos (@m5gfx, @host_sdl2) are -isystem, so our -Werror
-# doesn't apply to them (CMake: target_include_directories(m5gfx SYSTEM ...)).
+# doesn't apply to them.
 build --features=external_include_paths
 
 # --- Sanitizers ----------------------------------------------------------------

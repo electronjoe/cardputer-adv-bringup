@@ -1,6 +1,5 @@
 # BUILD file for @m5gfx, the third_party/M5GFX submodule (see MODULE.bazel).
-# Mirrors the m5gfx target in CMakeLists.txt. Paths are relative to the
-# submodule root. The same file would serve an http_archive of M5GFX.
+# Paths are relative to the submodule root. The same file would serve an http_archive of M5GFX.
 
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 

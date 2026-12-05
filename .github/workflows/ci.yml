@@ -6,38 +6,21 @@ on:
 
 jobs:
   host:
-    name: host build + tests (ASan + UBSan)
+    name: host build + tests (Bazel, ASan + UBSan)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
       - uses: cachix/install-nix-action@v32
+      # = nix develop --command bazel test //... ; bazelisk (from the dev
+      # shell) downloads the Bazel in .bazelversion.
       - run: make check-fast
       - name: upload screen renders
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: screens
-          path: build/host/e2e/*.png
-
-  # Same checks as `host`, through Bazel (MODULE.bazel). Runs alongside the
-  # CMake job until the two builds are known to match.
-  bazel:
-    name: bazel test //... (ASan + UBSan)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: recursive
-      - uses: cachix/install-nix-action@v32
-      # bazelisk (from the dev shell) downloads the Bazel in .bazelversion.
-      - run: nix develop --command bazel test //...
-      - name: upload screen renders
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: bazel-screens
           path: bazel-testlogs/test/e2e/*/test.outputs/*.png
 
   firmware:

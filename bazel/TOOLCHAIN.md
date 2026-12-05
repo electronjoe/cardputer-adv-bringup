@@ -4,9 +4,9 @@
 
 Bazel's **auto-configured** C++ toolchain (`@local_config_cc`, registered by
 `rules_cc`), run **inside the Nix dev shell**. It wraps whatever `CC` the shell
-sets: Nix clang 21 on macOS and Nix gcc on Linux. That is the same compiler as
-the CMake build, which is the point for now: the two builds can be compared
-like for like.
+sets: Nix clang 21 on macOS and Nix gcc on Linux. That is the compiler the old
+CMake build used, which made the two builds easy to compare while both
+existed.
 
 How it is wired:
 
@@ -35,7 +35,7 @@ How it is wired:
 - **The Bazel binary comes from bazelisk,** which downloads the release pinned
   in `.bazelversion` from GitHub. It is not Nix-built, and NixOS can't run it
   without `nix-ld` or an FHS environment.
-- **SDL2 and clang-format** come from the shell, the same as for CMake.
+- **SDL2 and clang-format** come from the shell, as they did for CMake.
 
 This is fine for local development and for CI that runs `nix develop`. It is
 not fine for a shared remote cache or for remote execution.
@@ -47,7 +47,7 @@ not fine for a shared remote cache or for remote execution.
 Bazel calls Nix to build the toolchain, SDL2 and clang-format from a pinned
 nixpkgs, which can be the revision in `flake.lock`.
 
-- **Pros:** one pin (`flake.lock`) drives the dev shell, CMake and Bazel.
+- **Pros:** one pin (`flake.lock`) drives both the dev shell and Bazel.
   Compilers are byte-identical to today's. `host.bzl` would go away. Store
   paths are content-addressed, so cache keys are honest.
 - **Cons:** Bazel then needs Nix on every machine that builds, remote
@@ -71,22 +71,23 @@ Tools or Xcode).
 - **Cons:** a second LLVM pin to keep next to nixpkgs'. Keep the major
   versions equal, or `make format` and Bazel's format check may disagree. Each
   LLVM download is several hundred MB, though it is cached. Linux CI would
-  switch from gcc to clang, a behaviour change against the CMake job.
+  switch from gcc to clang. The goldens should still match, since they
+  already match across clang and gcc.
 
 ### 3. Others, not recommended
 
 - **`apple_support` (Xcode toolchain):** Bazel 9's macOS default. It brings
   Apple clang and the Xcode SDK: no more hermetic than today, and it diverges
-  from CMake.
+  from the dev shell's compiler.
 - **`hermetic_cc_toolchain` (zig cc):** hermetic and good for cross-compiling.
   But sanitizer support is uneven, especially on macOS, and it changes the
   C++ standard library.
 
 ## Recommendation
 
-Keep the auto-configured toolchain while CMake and Bazel run side by side,
-because it guarantees both use the same compiler. Once CMake is retired,
-**adopt `toolchains_llvm`**:
+The auto-configured toolchain was the right choice while CMake and Bazel ran
+side by side, because it guaranteed both used the same compiler. With CMake
+retired, the next step is to **adopt `toolchains_llvm`**:
 
 - pin the same LLVM major as nixpkgs' `clang-tools`
 - take `clang-format` from that LLVM release, so the format check is pinned too

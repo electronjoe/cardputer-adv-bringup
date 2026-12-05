@@ -11,9 +11,9 @@
       devShells = forAll (pkgs: {
         default = pkgs.mkShell {
           packages = with pkgs; [
-            cmake
+            cmake          # ESP-IDF 6 expects cmake and ninja on PATH
             ninja
-            pkg-config
+            pkg-config     # finds SDL2 for Bazel on macOS (bazel/host.bzl)
             clang-tools    # clang-format, clang-tidy
             poppler-utils  # pdftotext, for resources/
             python3        # ESP-IDF's installer and scripts

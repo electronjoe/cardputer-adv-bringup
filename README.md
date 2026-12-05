@@ -8,7 +8,7 @@ A template for new [M5Stack Cardputer ADV](https://docs.m5stack.com/en/core/Card
 - **Agent-ready docs.** `resources/HARDWARE.md` lists every pin and address with its source. Datasheets can be fetched and grepped, and `CLAUDE.md` gives agents their rules.
 - **Few dependencies.**
   - Required: M5GFX and M5Unified (pinned submodules), plus ESP-IDF at a pinned version.
-  - Host build only: SDL2 on macOS, because M5GFX needs a desktop backend. Linux needs nothing extra.
+  - Host build only: Bazel (fetched by bazelisk), plus SDL2 on macOS because M5GFX needs a desktop backend. Linux needs nothing extra.
   - No test framework, PNG library or Arduino.
 
 ![hello screen](test/e2e/goldens/hello_boot.png)
@@ -21,9 +21,9 @@ A template for new [M5Stack Cardputer ADV](https://docs.m5stack.com/en/core/Card
 
 ## Prerequisites
 
-- **[Nix](https://nixos.org) with flakes enabled.** It provides cmake, ninja, clang-format, Python, pdftotext and bazelisk (plus SDL2 on macOS). `make` enters the dev shell by itself.
+- **[Nix](https://nixos.org) with flakes enabled.** It provides bazelisk, a C++ compiler, clang-format, pkg-config, Python and pdftotext (plus SDL2 on macOS), and cmake and ninja for ESP-IDF. `make` enters the dev shell by itself.
   - Optional: with [direnv](https://direnv.net) and nix-direnv, run `direnv allow` once. The shell then loads when you `cd` in, after a slow first load that builds a cache.
-  - Without Nix: install cmake, ninja, pkg-config, clang-format and Python ≥ 3.10 yourself (plus SDL2 on macOS). `make` uses whatever is on your PATH.
+  - Without Nix: install bazelisk (as `bazel`), pkg-config, clang-format, Python ≥ 3.10, and cmake and ninja for firmware, yourself (plus SDL2 on macOS). `make` uses whatever is on your PATH. On macOS, `.bazelrc` passes through the Nix SDK variables, so expect to adjust it.
 - **Disk:** about 2 GB for ESP-IDF, in `~/esp` and `~/.espressif`. Only needed for firmware builds.
 
 ## Quick start
@@ -32,7 +32,7 @@ A template for new [M5Stack Cardputer ADV](https://docs.m5stack.com/en/core/Card
 git clone --recursive https://github.com/electronjoe/cardputer-adv-bringup
 cd cardputer-adv-bringup
 
-make check-fast     # host build + unit and e2e tests
+make check-fast     # host build + unit and e2e tests (bazel test //...)
 make snapshot       # writes out/*.png and out/*@4x.png
 
 make idf-setup      # once: installs the ESP-IDF version in .idf-version
@@ -42,20 +42,21 @@ make flash monitor  # with the Cardputer plugged in
 
 Run `make help` to list every target. If you cloned without `--recursive`, run `git submodule update --init` first.
 
-## Bazel build (being evaluated)
+## Build system
 
-The host build and every check also run under Bazel, side by side with CMake:
+The host build (simulator, tests and lint checks) uses **Bazel**. The firmware is ESP-IDF's own CMake build, driven by `idf.py`. The `make` targets wrap both, so day to day you don't need to call Bazel yourself. Inside the dev shell you can:
 
 ```sh
-nix develop                              # or direnv; Bazel needs the dev shell
 bazel test //...                         # = make check-fast
+bazel test //test/e2e:typing             # one scenario
 bazel run //test/e2e:snapshot            # = make snapshot
 bazel run //test/e2e:update_goldens      # = make goldens
-bazel run //firmware                     # = make fw (still ESP-IDF; just a wrapper)
+bazel run //firmware                     # = make fw (a wrapper around idf.py)
 ```
 
-- **Toolchain:** Bazel's auto-configured C++ toolchain, fed by the dev shell's compiler (Nix clang on macOS, Nix gcc on Linux), so both builds use the same compiler. It isn't hermetic. [bazel/TOOLCHAIN.md](bazel/TOOLCHAIN.md) covers the details and the hermetic options.
-- **Findings so far:** [bazel/README.md](bazel/README.md) lists what matches CMake, what differs, and what the port turned up.
+- **Toolchain:** Bazel's auto-configured C++ toolchain, fed by the dev shell's compiler: Nix clang on macOS, Nix gcc on Linux. It isn't hermetic. [bazel/TOOLCHAIN.md](bazel/TOOLCHAIN.md) covers the details, the hermetic options and a recommendation.
+- **E2E failures:** renders and `.diff.png` files land in `bazel-testlogs/test/e2e/<scenario>/test.outputs/`.
+- **History:** Bazel replaced a CMake host build after the two ran side by side in CI. [bazel/README.md](bazel/README.md) records what changed and what the port turned up, including stricter dependency checks and extra warnings.
 
 ## Starting a new project from this template
 
@@ -69,15 +70,14 @@ bazel run //firmware                     # = make fw (still ESP-IDF; just a wrap
 |---|---|---|
 | ESP-IDF | `.idf-version` **and** the `espressif/idf:` image tag in `.github/workflows/ci.yml` | change both, then run `make idf-setup && make check` |
 | M5GFX / M5Unified | git submodules in `third_party/` | `git -C third_party/M5GFX checkout <tag>` (same for M5Unified), then `make check` |
-| Bazel | `.bazelversion`; rules in `MODULE.bazel` (resolved versions in `MODULE.bazel.lock`) | edit, then `bazel test //...` and `make check` |
-| Host tools | `flake.lock` | `nix flake update`, then `make idf-setup` (ESP-IDF's Python environment follows the dev shell's Python), then `make check` and `bazel test //...` (check the macOS deployment target in `.bazelrc` still matches the dev shell's) |
+| Bazel | `.bazelversion`; rules in `MODULE.bazel` (resolved versions in `MODULE.bazel.lock`) | edit, then `make check` |
+| Host tools | `flake.lock` | `nix flake update`, then `make idf-setup` (ESP-IDF's Python environment follows the dev shell's Python), then `make check` (and check that the macOS deployment target in `.bazelrc` still matches the dev shell's) |
 | Datasheets | checksums in `resources/manifest.tsv` | `scripts/fetch-resources.sh` warns on upstream changes; review them, then run it with `--pin` |
 
 ## CI
 
-Every push runs three jobs in `.github/workflows/ci.yml`:
-- **Host build and tests on Linux,** under ASan and UBSan. It uploads the rendered screens as the `screens` artifact.
-- **The same checks through Bazel** (`bazel test //...`), also under ASan and UBSan. It runs alongside the CMake job while the Bazel build is being evaluated, and uploads its renders as `bazel-screens`.
+Every push runs two jobs in `.github/workflows/ci.yml`:
+- **Host build and tests on Linux** (`make check-fast`, i.e. `bazel test //...`), under ASan and UBSan. It uploads the rendered screens as the `screens` artifact.
 - **Firmware build** in Espressif's Docker image. It uploads the `.bin` files and `flasher_args.json` as the `firmware` artifact.
 
 ## Layout
