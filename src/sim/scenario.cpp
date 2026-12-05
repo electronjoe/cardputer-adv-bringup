@@ -20,7 +20,8 @@ struct Sim {
   VirtualClock clock;
   ScriptedKeyboard keyboard;
   FakePower power;
-  App app{clock, keyboard, power};
+  FakeIr ir;
+  App app{clock, keyboard, power, ir};
   M5Canvas canvas;
 
   Sim() {

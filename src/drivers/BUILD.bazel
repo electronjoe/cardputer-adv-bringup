@@ -3,7 +3,10 @@ load("@rules_cc//cc:cc_library.bzl", "cc_library")
 # Pure hardware logic with no I/O (portable: see CLAUDE.md rule 1).
 cc_library(
     name = "drivers",
-    hdrs = ["tca8418.hpp"],
+    hdrs = [
+        "samsung_ir.hpp",
+        "tca8418.hpp",
+    ],
     strip_include_prefix = "/src",  # #include "drivers/tca8418.hpp"
     visibility = ["//visibility:public"],
     deps = ["//src/hal"],

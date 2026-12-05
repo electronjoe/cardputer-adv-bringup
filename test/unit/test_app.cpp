@@ -1,6 +1,7 @@
 #include "app/app.hpp"
 #include "app/keymap.hpp"
 #include "check.hpp"
+#include "drivers/samsung_ir.hpp"
 #include "sim/sim_hal.hpp"
 
 namespace {
@@ -9,7 +10,8 @@ struct Fixture {
   sim::VirtualClock clock;
   sim::ScriptedKeyboard keyboard;
   sim::FakePower power;
-  App app{clock, keyboard, power};
+  sim::FakeIr ir;
+  App app{clock, keyboard, power, ir};
 
   void press(char code, bool down) {
     uint8_t row, col;
@@ -75,4 +77,77 @@ TEST(build_info_is_stored_and_keeps_its_tail) {
   f.app.set_build_info("v1.2.3-14-g65bd27c-dirty", "1a2b3c4d");
   CHECK_EQ(f.app.build_version().size(), App::kMaxBuildLabel);
   CHECK_EQ(f.app.build_version(), std::string("4-g65bd27c-dirty"));
+}
+
+namespace {
+
+void type(Fixture& f, const char* text) {
+  for (const char* p = text; *p; ++p) f.tap(*p);
+}
+
+uint32_t last_ir_word(const Fixture& f) {
+  uint32_t word = 0;
+  CHECK(samsung_ir::decode_word(f.ir.last.data(), f.ir.last.size(), word));
+  return word;
+}
+
+}  // namespace
+
+TEST(ir_and_enter_opens_the_tv_remote) {
+  Fixture f;
+  type(f, "ir");
+  f.tap(keymap::kEnter);
+  f.app.update();
+  CHECK(f.app.ir_mode());
+  CHECK_EQ(f.app.typed(), std::string(""));
+
+  f.tap(keymap::kBackspace);  // del leaves the remote
+  f.app.update();
+  CHECK(!f.app.ir_mode());
+}
+
+TEST(other_text_and_enter_stays_on_the_typing_screen) {
+  Fixture f;
+  type(f, "irx");
+  f.tap(keymap::kEnter);
+  f.app.update();
+  CHECK(!f.app.ir_mode());
+}
+
+TEST(remote_keys_send_samsung_codes) {
+  Fixture f;
+  type(f, "ir");
+  f.tap(keymap::kEnter);
+  f.tap('1');
+  f.app.update();
+  CHECK_EQ(f.ir.sends, 1);
+  CHECK_EQ(f.ir.last_carrier_hz, samsung_ir::kCarrierHz);
+  CHECK_EQ(f.ir.last_repeats, App::kIrRepeats);
+  CHECK_EQ(last_ir_word(f), 0xE0E09966u);  // power on
+
+  f.tap('0');
+  f.app.update();
+  CHECK_EQ(last_ir_word(f), 0xE0E019E6u);  // power off
+
+  f.tap('p');
+  f.app.update();
+  CHECK_EQ(last_ir_word(f), 0xE0E040BFu);  // power toggle
+
+  f.tap('x');  // not a remote key: nothing sent, nothing typed
+  f.app.update();
+  CHECK_EQ(f.ir.sends, 3);
+  CHECK_EQ(f.app.ir_sends(), 3);
+  CHECK_EQ(f.app.typed(), std::string(""));
+}
+
+TEST(shifted_remote_key_sends_the_same_code) {
+  Fixture f;
+  type(f, "ir");
+  f.tap(keymap::kEnter);
+  f.press(keymap::kShift, true);
+  f.tap('=');  // the "+" key
+  f.press(keymap::kShift, false);
+  f.app.update();
+  CHECK_EQ(f.ir.sends, 1);
+  CHECK_EQ(last_ir_word(f), 0xE0E0E01Fu);  // volume up
 }

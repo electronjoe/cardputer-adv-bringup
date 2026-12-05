@@ -2,6 +2,7 @@
 #pragma once
 
 #include <deque>
+#include <vector>
 
 #include "hal/hal.hpp"
 
@@ -37,6 +38,25 @@ class FakePower : public hal::Power {
 
  private:
   int percent_ = 100;
+};
+
+// Records what the app sent instead of blinking an LED.
+class FakeIr : public hal::IrTransmitter {
+ public:
+  bool send(const hal::IrPulse* pulses, std::size_t count, uint32_t carrier_hz,
+            int repeats) override {
+    last.assign(pulses, pulses + count);
+    last_carrier_hz = carrier_hz;
+    last_repeats = repeats;
+    ++sends;
+    return ok;
+  }
+
+  std::vector<hal::IrPulse> last;
+  uint32_t last_carrier_hz = 0;
+  int last_repeats = 0;
+  int sends = 0;
+  bool ok = true;  // set false to simulate a failed send
 };
 
 }  // namespace sim

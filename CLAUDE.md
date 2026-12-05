@@ -12,7 +12,7 @@ The same portable app runs in two places:
 
 Most work should be done and checked in the simulator, which takes seconds. Hardware is only for checking the parts the simulator can't model.
 
-**Hardware status:** the firmware builds, but it has not yet run on a real device. Don't describe any hardware behaviour as working unless it has been checked on a device and recorded in `resources/HARDWARE.md` with status **hw**.
+**Hardware status:** the firmware has run on a real Cardputer ADV (first on 2026-12-05). The display, the image hash and most of the keyboard are confirmed. Other parts are still unchecked: see the open questions at the bottom of `resources/HARDWARE.md`. Don't describe any hardware behaviour as working unless it has been checked on a device and recorded there with status **hw**.
 
 ## Commands
 

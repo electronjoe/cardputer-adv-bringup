@@ -7,6 +7,7 @@
 //    esp_timer or rand(). That keeps the host simulator deterministic.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 namespace hal {
@@ -38,6 +39,20 @@ class Power {
   virtual ~Power() = default;
   // 0..100, or -1 if unknown.
   virtual int battery_percent() const = 0;
+};
+
+// One burst of carrier (mark) followed by silence (space), in microseconds.
+struct IrPulse {
+  uint16_t mark_us;
+  uint16_t space_us;
+};
+
+class IrTransmitter {
+ public:
+  virtual ~IrTransmitter() = default;
+  // Send `count` pulses on a carrier of `carrier_hz`, `repeats` times back to
+  // back. Blocks until sent. Returns false if the transmitter failed.
+  virtual bool send(const IrPulse* pulses, std::size_t count, uint32_t carrier_hz, int repeats) = 0;
 };
 
 }  // namespace hal

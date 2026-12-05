@@ -1,4 +1,5 @@
 // Hello-world app: title, uptime, battery, and a line of typed text.
+// Typing "ir" + Enter opens a Samsung TV remote screen (IR on G44).
 // Portable: runs unchanged on the device and in the host simulator.
 #pragma once
 
@@ -17,7 +18,10 @@ class App {
   // Longer build labels keep their tail (the hash and any -dirty suffix).
   static constexpr std::size_t kMaxBuildLabel = 16;
 
-  App(hal::Clock& clock, hal::Keyboard& keyboard, hal::Power& power);
+  // IR frames per key press: a short burst, like a real remote's tap.
+  static constexpr int kIrRepeats = 2;
+
+  App(hal::Clock& clock, hal::Keyboard& keyboard, hal::Power& power, hal::IrTransmitter& ir);
 
   // Drain input and advance state. Call once per frame.
   void update();
@@ -34,15 +38,26 @@ class App {
   const std::string& build_version() const { return build_version_; }
   const std::string& build_hash() const { return build_hash_; }
   bool shift_held() const { return shift_held_; }
+  bool ir_mode() const { return ir_mode_; }
+  int ir_sends() const { return ir_sends_; }
 
  private:
   void on_key(const hal::KeyEvent& ev);
+  void on_ir_key(char base);
+  void render_ir(lgfx::LGFX_Sprite& canvas) const;
 
   hal::Clock& clock_;
   hal::Keyboard& keyboard_;
   hal::Power& power_;
+  hal::IrTransmitter& ir_;
   std::string typed_;
   bool shift_held_ = false;
   std::string build_version_;
   std::string build_hash_;
+
+  bool ir_mode_ = false;
+  int ir_sends_ = 0;
+  bool ir_ok_ = true;
+  const char* ir_label_ = nullptr;  // last button sent; nullptr = none yet
+  uint32_t ir_code_ = 0;
 };

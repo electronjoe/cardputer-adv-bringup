@@ -1,0 +1,10 @@
+# Samsung TV remote: "ir" + Enter opens it, keys send IR codes, del goes back.
+battery 100
+wait 500
+type ir
+key enter
+snapshot ir_remote
+key 1
+snapshot ir_sent_power_on
+key backspace
+snapshot ir_back

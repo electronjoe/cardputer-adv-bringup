@@ -2,7 +2,10 @@
 // Everything interesting lives in src/app and is tested on the host first.
 #include <M5Unified.h>
 
+#include <vector>
+
 #include "app/app.hpp"
+#include "driver/rmt_tx.h"
 #include "drivers/tca8418.hpp"
 #include "esp_app_desc.h"
 #include "esp_log.h"
@@ -64,6 +67,85 @@ class Tca8418Keyboard : public hal::Keyboard {
   uint8_t pending_ = 0;
 };
 
+// IR LED on G44 (resources/HARDWARE.md), driven by the RMT peripheral, which
+// adds the carrier and times each pulse in hardware.
+class RmtIrTransmitter : public hal::IrTransmitter {
+ public:
+  static constexpr gpio_num_t kPin = GPIO_NUM_44;
+
+  bool begin() {
+    rmt_tx_channel_config_t cfg = {};
+    cfg.gpio_num = kPin;
+    cfg.clk_src = RMT_CLK_SRC_DEFAULT;
+    cfg.resolution_hz = kTickHz;
+    cfg.mem_block_symbols = 64;
+    cfg.trans_queue_depth = 4;
+    if (rmt_new_tx_channel(&cfg, &channel_) != ESP_OK) return false;
+    rmt_copy_encoder_config_t enc_cfg = {};
+    if (rmt_new_copy_encoder(&enc_cfg, &encoder_) != ESP_OK) return false;
+    return rmt_enable(channel_) == ESP_OK;
+  }
+
+  bool send(const hal::IrPulse* pulses, std::size_t count, uint32_t carrier_hz,
+            int repeats) override {
+    if (channel_ == nullptr) return false;
+    if (carrier_hz != carrier_hz_) {
+      rmt_carrier_config_t carrier = {};
+      carrier.frequency_hz = carrier_hz;
+      carrier.duty_cycle = 0.33f;
+      if (rmt_apply_carrier(channel_, &carrier) != ESP_OK) return false;
+      carrier_hz_ = carrier_hz;
+    }
+    // Each RMT half-symbol holds at most 32767 ticks (1 tick = 1 us), so long
+    // spaces are split. A zero duration would end the transmission early.
+    halves_.clear();
+    for (std::size_t i = 0; i < count; ++i) {
+      add(1, pulses[i].mark_us);
+      add(0, pulses[i].space_us);
+    }
+    if (halves_.size() % 2) halves_.push_back({0, 1});
+    symbols_.resize(halves_.size() / 2);
+    for (std::size_t i = 0; i < symbols_.size(); ++i) {
+      symbols_[i].level0 = halves_[2 * i].level;
+      symbols_[i].duration0 = halves_[2 * i].ticks;
+      symbols_[i].level1 = halves_[2 * i + 1].level;
+      symbols_[i].duration1 = halves_[2 * i + 1].ticks;
+    }
+    rmt_transmit_config_t tx = {};
+    tx.loop_count = 0;
+    for (int r = 0; r < repeats; ++r) {
+      if (rmt_transmit(channel_, encoder_, symbols_.data(),
+                       symbols_.size() * sizeof(rmt_symbol_word_t), &tx) != ESP_OK) {
+        return false;
+      }
+    }
+    return rmt_tx_wait_all_done(channel_, 1000) == ESP_OK;
+  }
+
+ private:
+  static constexpr uint32_t kTickHz = 1000000;  // 1 us per tick
+  static constexpr uint16_t kMaxTicks = 32767;
+
+  struct Half {
+    uint16_t level;
+    uint16_t ticks;
+  };
+
+  void add(uint16_t level, uint32_t us) {
+    while (us > 0) {
+      const uint16_t ticks = us > kMaxTicks ? kMaxTicks : static_cast<uint16_t>(us);
+      halves_.push_back({level, ticks});
+      us -= ticks;
+    }
+  }
+
+  rmt_channel_handle_t channel_ = nullptr;
+  rmt_encoder_handle_t encoder_ = nullptr;
+  uint32_t carrier_hz_ = 0;
+  std::vector<Half> halves_;
+  std::vector<rmt_symbol_word_t> symbols_;
+};
+
 }  // namespace
 
 extern "C" void app_main() {
@@ -80,7 +162,10 @@ extern "C" void app_main() {
   static Tca8418Keyboard keyboard;
   if (!keyboard.begin()) ESP_LOGE(kTag, "TCA8418 keyboard not found at 0x%02x", tca8418::kAddress);
 
-  static App app(clock, keyboard, power);
+  static RmtIrTransmitter ir;
+  if (!ir.begin()) ESP_LOGE(kTag, "IR transmitter on G%d failed to start", RmtIrTransmitter::kPin);
+
+  static App app(clock, keyboard, power, ir);
 
   // What is running: the git version (`make` passes `git describe --dirty`) and
   // the first digits of the ELF's SHA-256, which `make fw` / `make flash` print too.
