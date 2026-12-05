@@ -32,7 +32,7 @@ FORMAT_FILES := $(shell find src test firmware/main -name '*.cpp' -o -name '*.hp
 
 .PHONY: help check check-fast host e2e snapshot goldens boundaries \
         format format-check fw fw-clean fw-size fw-hash flash flash-clean monitor \
-        sdkconfig-sync idf-setup idf-check clean
+        sdkconfig-sync idf-setup idf-check sonar-record sonar-analyze clean
 
 help:
 	@echo "make check-fast  bazel test //...: boundaries, format, host build, unit & e2e tests"
@@ -46,6 +46,7 @@ help:
 	@echo "make flash       flash firmware to PORT=$(or $(PORT),<none found>)"
 	@echo "make flash-clean fw-clean, then flash"
 	@echo "make monitor     serial monitor on PORT"
+	@echo "make sonar-record NAME=x   record sonar frames over USB (guided); sonar-analyze NAME=x"
 
 # `bazel test //...` includes the boundary and format checks (//scripts:*).
 check-fast:
@@ -119,6 +120,15 @@ flash-clean:
 monitor: idf-check
 	@test -n "$(PORT)" || { echo "No device found; plug in the Cardputer or pass PORT=..."; exit 1; }
 	$(call idf,-p $(PORT) monitor)
+
+# Sonar recordings (docs/SONAR.md): record raw frames over USB with guided
+# movements, then analyse them. NAME names the recording (out/sonar/NAME.npz).
+NAME ?= room
+SONAR_PY := $(if $(shell command -v nix 2>/dev/null),nix develop .\#sonar --command,) python3
+sonar-record:
+	$(SONAR_PY) scripts/sonar_record.py $(NAME) $(if $(PORT),--port $(PORT),) $(ARGS)
+sonar-analyze:
+	$(SONAR_PY) scripts/sonar_analyze.py $(NAME) $(ARGS)
 
 clean:
 	rm -rf build $(OUT)

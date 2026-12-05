@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <vector>
 
@@ -140,4 +142,174 @@ TEST(follows_a_slip_of_a_few_samples) {
   run(room, s, nullptr, 3);
   CHECK(s.locked());
   CHECK_EQ((s.lag() - lag + kFrame) % kFrame, 5);
+}
+
+namespace {
+
+// A room with a torso at 1 m and a hand that the test moves, pinged at the
+// app's defaults. Detector as on the sonar screen: fed every ping's CIR.
+struct Body {
+  sim::FakeDuplex room;
+  Sonar s;
+  MotionDetector m{0.05f, 3.0f};
+  int hand = -1;
+  std::vector<int16_t> tx = std::vector<int16_t>(kFrame), rx = std::vector<int16_t>(kFrame);
+
+  Body(double rt60_s, int hand_mm) {
+    room.set_person_mm(0);
+    room.add_scatterer(1000, 0.0006);  // torso
+    hand = room.add_scatterer(hand_mm, 0.0002);
+    room.set_reverb(rt60_s);
+    room.start();
+    room.set_mic_gain(8);
+    s.set_band(1);
+    s.fill_tx(0.8f, tx.data());
+    room.set_tx_loop(tx.data(), tx.size());
+    for (int i = 0; i < 20; ++i)
+      ping(false);  // the room's ringing builds up, as in the app's warm-up
+    for (int i = 0; i < 3 * MotionDetector::kCalibrationFrames; ++i) ping();
+  }
+  void ping(bool detect = true) {
+    room.read_frame(rx.data(), rx.size());
+    s.process(rx.data());
+    if (detect) m.update(s.cir());
+  }
+};
+
+int m_to_bin(double m) { return static_cast<int>((m - kDirectPathM / 2) / kMetersPerBin); }
+
+// Waves the hand around hand_mm for `pings`; returns the nearest distance
+// the detector reported and, over the bins from the gate to 7 cm short of
+// the hand, the median of each bin's worst room change (power over noise).
+struct Wave {
+  float nearest_m = 99.0f;
+  float nearer = 0.0f;
+};
+Wave wave_hand(Body& b, int hand_mm, int pings) {
+  Wave w;
+  const int lo = kGateStart, hi = m_to_bin(hand_mm / 1000.0) - 20;
+  std::vector<float> worst(static_cast<std::size_t>(hi - lo), 0.0f);
+  for (int i = 0; i < pings; ++i) {
+    b.room.move_scatterer(b.hand, hand_mm + static_cast<int>(15.0 * std::sin(i * 1.3)));
+    b.ping();
+    const int nb = b.m.nearest_bin(3.0f);
+    if (nb >= 0) w.nearest_m = std::fmin(w.nearest_m, bin_to_m(static_cast<float>(nb)));
+    for (int k = lo; k < hi; ++k) {
+      float& x = worst[static_cast<std::size_t>(k - lo)];
+      x = std::fmax(x, b.m.residual(k) * b.m.residual(k) / b.m.noise()[k]);
+    }
+  }
+  std::sort(worst.begin(), worst.end());
+  w.nearer = worst[worst.size() / 2];
+  return w;
+}
+
+}  // namespace
+
+TEST(ping_change_shows_only_what_is_moving_now) {
+  sim::FakeDuplex room;
+  Sonar s;
+  MotionDetector m;
+  run(room, s, &m, 3 * MotionDetector::kCalibrationFrames);
+  const int k = m_to_bin(1.52);
+  room.set_person_mm(1520);  // the person steps 2 cm...
+  run(room, s, &m, 1);
+  float moved = 0.0f;
+  for (int j = k - 10; j <= k + 10; ++j)
+    moved = std::fmax(moved, m.ping_change(j) * m.ping_change(j) / m.ping_noise()[j]);
+  CHECK(moved > 100.0f);
+  run(room, s, &m,
+      2);  // ...and stands still: still different from the room, not from the last ping
+  float room_change = 0.0f, ping_change = 0.0f;
+  for (int j = k - 10; j <= k + 10; ++j) {
+    room_change = std::fmax(room_change, m.residual(j) * m.residual(j) / m.noise()[j]);
+    ping_change = std::fmax(ping_change, m.ping_change(j) * m.ping_change(j) / m.ping_noise()[j]);
+  }
+  CHECK(room_change > 100.0f);
+  CHECK(ping_change < 20.0f);
+}
+
+TEST(a_frozen_baseline_does_not_learn_a_waving_hand) {
+  // The sonar screen's detector stops adapting while the score is high, so
+  // after the hand goes back where it was the room reads still again. (One
+  // that kept adapting would have soaked up a smear of the hand's positions.)
+  for (const bool freeze : {true, false}) {
+    sim::FakeDuplex room;
+    Sonar s;
+    MotionDetector m{0.05f, freeze ? 3.0f : 1e30f};
+    run(room, s, &m, 3 * MotionDetector::kCalibrationFrames);
+    for (int i = 0; i < 40; ++i) {
+      room.set_person_mm(1500 + static_cast<int>(20.0 * std::sin(i * 0.9)));
+      run(room, s, &m, 1);
+    }
+    room.set_person_mm(1500);
+    run(room, s, &m, 3);
+    if (freeze) {
+      CHECK(m.score() < 5.0f);
+    } else {
+      CHECK(m.score() > 20.0f);
+    }
+  }
+}
+
+TEST(a_still_reverberant_room_locks_and_scores_about_one) {
+  Body b(0.35, 600);
+  CHECK(b.s.locked());
+  float worst = 0.0f;
+  for (int i = 0; i < 60; ++i) {
+    b.ping();
+    worst = std::fmax(worst, b.m.score());
+  }
+  CHECK(worst < 5.0f);
+}
+
+// Documents the limitation the hardware showed (docs/SONAR.md): with a ping
+// every 50 ms, a room that rings for longer carries a hand's change to every
+// distance in the following frames, nearer than the hand included, and
+// "nearest change" stops meaning "where the mover is". In a room without
+// reverb it does. When the pings change (longer period or coded chirps),
+// this test should be turned round.
+TEST(reverb_from_earlier_pings_puts_change_nearer_than_the_hand) {
+  Body dry(0.0, 600);
+  const Wave d = wave_hand(dry, 600, 20);
+  CHECK(d.nearest_m > 0.48f && d.nearest_m < 0.62f);
+
+  Body wet(0.35, 600);
+  const Wave w = wave_hand(wet, 600, 20);
+  CHECK(w.nearest_m < 0.40f);         // the marker jumps well short of the hand
+  CHECK(w.nearer > 4.0f * d.nearer);  // typically ~9 dB more change nearer than the hand
+}
+
+TEST(change_row_levels_double_per_step) {
+  sim::FakeDuplex room;
+  Sonar s;
+  MotionDetector m;
+  std::array<uint8_t, Waterfall::kCols> row{};
+  change_row(m, ChangeKind::kRoom, Waterfall::kCols, row.data());
+  for (uint8_t v : row) CHECK_EQ(int{v}, 0);  // nothing before calibration
+  run(room, s, &m, 3 * MotionDetector::kCalibrationFrames);
+  room.set_person_mm(1520);
+  run(room, s, &m, 1);
+  change_row(m, ChangeKind::kRoom, Waterfall::kCols, row.data());
+  const int col = m_to_bin(1.52) * Waterfall::kCols / kRangeBins;
+  int at = 0;
+  for (int x = col - 1; x <= col + 1; ++x) at = std::max(at, int{row[static_cast<std::size_t>(x)]});
+  CHECK_EQ(at, kChangeLevels - 1);  // a 2 cm step is far above the noise
+  int quiet = 0;                    // most of the plot stays dark
+  for (uint8_t v : row) quiet += v == 0;
+  CHECK(quiet > Waterfall::kCols / 2);
+}
+
+TEST(waterfall_keeps_the_newest_rows_first) {
+  Waterfall w;
+  std::array<uint8_t, Waterfall::kCols> row{};
+  for (int i = 0; i < Waterfall::kRows + 5; ++i) {
+    row[0] = static_cast<uint8_t>(i % 256);
+    w.push(row.data());
+  }
+  CHECK_EQ(w.rows(), Waterfall::kRows);
+  CHECK_EQ(int{w.row(0)[0]}, Waterfall::kRows + 4);
+  CHECK_EQ(int{w.row(Waterfall::kRows - 1)[0]}, 5);
+  w.clear();
+  CHECK_EQ(w.rows(), 0);
 }

@@ -363,8 +363,19 @@ bool App::sonar_ingest() {
 
 void App::open_sonar() {
   sonar_mode_ = true;
-  sonar_motion_.reset();
+  sonar_frames_ = 0;
+  sonar_recording_ = false;
+  relearn_sonar();
   start_sonar_audio();
+}
+
+void App::relearn_sonar() {
+  sonar_motion_.reset();
+  sonar_live_.reset();
+  sonar_live_lag_ = -1;
+  fall_room_.clear();
+  fall_ping_.clear();
+  sonar_avg_.reset();
 }
 
 void App::on_sonar_key(char base) {
@@ -372,6 +383,7 @@ void App::on_sonar_key(char base) {
     case keymap::kBackspace:
       duplex_.stop();
       sonar_mode_ = false;
+      sonar_recording_ = false;
       return;
     case '=':
       if (sonar_volume_ < 100) sonar_volume_ += 10;
@@ -390,28 +402,78 @@ void App::on_sonar_key(char base) {
     case 'b':
       sonar_.set_band((sonar_.band() + 1) % static_cast<int>(sonar::kBands.size()));
       sonar_tx_dirty_ = true;
-      sonar_avg_.reset();
       break;
+    case 'c':  // relearn the room (the baseline no longer adapts while things move)
+      break;
+    case 'v':
+      sonar_view_ = sonar_view_ == SonarView::kProfile ? SonarView::kRoom
+                    : sonar_view_ == SonarView::kRoom  ? SonarView::kPing
+                                                       : SonarView::kProfile;
+      return;
+    case 'r':
+      sonar_recording_ = !sonar_recording_;
+      return;
     case 'd':
       sonar_dump_ = true;
       return;
     default:
       return;
   }
-  sonar_motion_.reset();  // the echoes changed: learn the room again
-  sonar_avg_.reset();
+  relearn_sonar();  // the echoes changed: learn the room again
 }
 
 void App::update_sonar() {
   if (!sonar_ok_) return;
   if (sonar_tx_dirty_) play_chirps();
   if (!duplex_.read_frame(sonar_rx_.data(), sonar_rx_.size())) return;
+  ++sonar_frames_;
+  const bool processed = sonar_warmup_ == 0;  // sonar_ingest() runs the sonar on it
   if (sonar_ingest()) sonar_motion_.update(sonar_avg_.mean());
+  if (!processed || !sonar_.locked()) return;
+  if (sonar_.lag() != sonar_live_lag_) {  // the lock moved: the learned room is off by that
+    sonar_live_.reset();
+    sonar_live_lag_ = sonar_.lag();
+  }
+  sonar_live_.update(sonar_.cir());
+  if (!sonar_live_.calibrated()) return;
+  std::array<uint8_t, sonar::Waterfall::kCols> row{};
+  sonar::change_row(sonar_live_, sonar::ChangeKind::kRoom, sonar::Waterfall::kCols, row.data());
+  fall_room_.push(row.data());
+  sonar::change_row(sonar_live_, sonar::ChangeKind::kPing, sonar::Waterfall::kCols, row.data());
+  fall_ping_.push(row.data());
 }
 
+namespace {
+
+// Waterfall colours by change level (sonar::change_row): dark red through
+// orange and yellow to white, 3 dB a step. Level 0 is not drawn.
+constexpr uint16_t rgb565(int r, int g, int b) {
+  return static_cast<uint16_t>(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+}
+constexpr uint16_t change_color(int level) {
+  struct Stop {
+    int level, r, g, b;
+  };
+  constexpr Stop kStops[] = {
+      {1, 90, 20, 0}, {4, 210, 80, 0}, {7, 255, 180, 0}, {10, 255, 255, 255}};
+  for (int i = 0; i + 1 < 4; ++i) {
+    const Stop& lo = kStops[i];
+    const Stop& hi = kStops[i + 1];
+    if (level <= hi.level) {
+      const int t = level - lo.level, n = hi.level - lo.level;
+      return rgb565(lo.r + (hi.r - lo.r) * t / n, lo.g + (hi.g - lo.g) * t / n,
+                    lo.b + (hi.b - lo.b) * t / n);
+    }
+  }
+  return rgb565(255, 255, 255);
+}
+
+}  // namespace
+
 void App::render_sonar(lgfx::LGFX_Sprite& c) const {
-  // Plot: distance 0..kRangeBins across kPlotW px; height = dB below the
-  // direct path, kPlotDb at the bottom.
+  // Plot: distance 0..kRangeBins across kPlotW px. Profile: height = dB below
+  // the direct path, kPlotDb at the bottom. Waterfalls: one row per ping,
+  // newest at the top.
   constexpr int kPlotLeft = 8;
   constexpr int kPlotW = kWidth - 16;
   constexpr int kPlotTop = 30;
@@ -419,19 +481,32 @@ void App::render_sonar(lgfx::LGFX_Sprite& c) const {
   constexpr float kPlotDb = 60.0f;
   constexpr uint16_t kEcho = 0xBDF7;  // light grey
   constexpr uint16_t kGate = 0x0008;  // darker than the background
+  static_assert(kPlotW == sonar::Waterfall::kCols, "one waterfall column per pixel");
+  static_assert(kPlotBottom - kPlotTop == sonar::Waterfall::kRows, "one row per pixel");
 
   c.setTextDatum(lgfx::top_left);
   c.setFont(&fonts::FreeSansBold9pt7b);
   c.setTextColor(TFT_WHITE, kBg);
   c.drawString("Sonar", 8, 8);
   c.setFont(&fonts::Font2);
+  if (sonar_recording_) {
+    c.setTextColor(kError, kBg);
+    c.drawString("REC", 66, 7);
+  }
+  c.setTextDatum(lgfx::top_center);
+  c.setTextColor(kDim, kBg);
+  const char* view_name = sonar_view_ == SonarView::kProfile ? "echoes"
+                          : sonar_view_ == SonarView::kRoom  ? "vs room"
+                                                             : "vs ping";
+  c.drawString(view_name, 138, 7);  // clear of the near-change arrow
   c.setTextDatum(lgfx::top_right);
   c.setTextColor(kAccent, kBg);
-  c.drawString(sonar::kBands[static_cast<std::size_t>(sonar_.band())].name, kWidth - 8, 10);
+  c.drawString(sonar::kBands[static_cast<std::size_t>(sonar_.band())].name, kWidth - 8, 7);
 
   const int gate_x = kPlotLeft + sonar::kGateStart * kPlotW / sonar::kRangeBins;
   c.fillRect(kPlotLeft, kPlotTop, gate_x - kPlotLeft, kPlotBottom - kPlotTop, kGate);
 
+  const bool waterfall = sonar_view_ != SonarView::kProfile;
   const char* status = nullptr;
   if (!sonar_ok_) {
     status = "audio FAILED";
@@ -441,11 +516,26 @@ void App::render_sonar(lgfx::LGFX_Sprite& c) const {
     status = "no echo lock";
   } else if (!sonar_avg_.full()) {
     status = "listening...";
+  } else if (waterfall && !sonar_live_.calibrated()) {
+    status = "keep still: learning the room";
   }
   if (status != nullptr) {
     c.setTextDatum(lgfx::middle_center);
     c.setTextColor(sonar_ok_ ? kDim : kError, kBg);
     c.drawString(status, kWidth / 2, (kPlotTop + kPlotBottom) / 2);
+  } else if (waterfall) {
+    const sonar::Waterfall& fall = sonar_view_ == SonarView::kRoom ? fall_room_ : fall_ping_;
+    for (int age = 0; age < fall.rows(); ++age) {
+      const uint8_t* row = fall.row(age);
+      const int y = kPlotTop + age;
+      for (int x = 0; x < kPlotW;) {  // runs of one level as one line
+        const uint8_t level = row[x];
+        int end = x + 1;
+        while (end < kPlotW && row[end] == level) ++end;
+        if (level > 0) c.drawFastHLine(kPlotLeft + x, y, end - x, change_color(level));
+        x = end;
+      }
+    }
   } else {
     const float* cir = sonar_avg_.mean();
     const float* base = sonar_motion_.baseline();
@@ -527,9 +617,10 @@ void App::render_sonar(lgfx::LGFX_Sprite& c) const {
   c.drawString(line, kWidth - 8, 115);
   c.setTextColor(kDim, kBg);
   c.setTextDatum(lgfx::top_left);
-  std::snprintf(line, sizeof line, "-= vol %d%%  [] gain %ddB  b band", sonar_volume_,
-                sonar_gain_ * 3);
+  std::snprintf(line, sizeof line, "vol %d%%  gain %ddB", sonar_volume_, sonar_gain_ * 3);
   c.drawString(line, 8, 125);
+  c.setTextDatum(lgfx::top_right);
+  c.drawString("v view  c relearn", kWidth - 8, 125);
 }
 
 float App::alarm_threshold(int sensitivity) {

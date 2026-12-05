@@ -216,6 +216,45 @@ TEST(sonar_opens_measures_and_closes) {
   CHECK(!f.duplex.running);
 }
 
+TEST(sonar_views_recording_and_relearn_keys) {
+  Fixture f;
+  type(f, "sonar");
+  f.tap(keymap::kEnter);
+  const int ready = App::kSonarWarmupFrames + 2 * 3 * sonar::MotionDetector::kCalibrationFrames + 5;
+  for (int i = 0; i < ready; ++i) f.app.update();
+  CHECK(f.app.sonar_live().calibrated());
+  CHECK(f.app.sonar_waterfall(sonar::ChangeKind::kRoom).rows() > 0);
+  CHECK(f.app.sonar_waterfall(sonar::ChangeKind::kPing).rows() > 0);
+  CHECK(f.app.sonar_frames() >= static_cast<uint32_t>(ready));
+
+  CHECK(f.app.sonar_view() == App::SonarView::kProfile);
+  f.tap('v');
+  f.app.update();
+  CHECK(f.app.sonar_view() == App::SonarView::kRoom);
+  f.tap('v');
+  f.tap('v');
+  f.app.update();
+  CHECK(f.app.sonar_view() == App::SonarView::kProfile);
+  CHECK(f.app.sonar_live().calibrated());  // changing the view keeps what was learned
+
+  CHECK(!f.app.sonar_recording());
+  f.tap('r');
+  f.app.update();
+  CHECK(f.app.sonar_recording());
+  CHECK(f.app.sonar_live().calibrated());
+
+  f.tap('c');
+  f.app.update();
+  CHECK(!f.app.sonar_live().calibrated());
+  CHECK(!f.app.sonar_motion().calibrated());
+  CHECK_EQ(f.app.sonar_waterfall(sonar::ChangeKind::kRoom).rows(), 0);
+  CHECK(f.app.sonar_recording());  // relearning doesn't stop a recording
+
+  f.tap(keymap::kBackspace);
+  f.app.update();
+  CHECK(!f.app.sonar_recording());
+}
+
 namespace {
 
 // Advance until the alarm reaches `state` (or give up after `limit` pings).

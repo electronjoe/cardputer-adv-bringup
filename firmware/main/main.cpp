@@ -313,6 +313,7 @@ class EspDuplex : public hal::AudioDuplex {
     taskENTER_CRITICAL(&lock_);
     const bool fresh = fresh_;
     if (fresh) std::memcpy(rx, ready_.data(), count * sizeof(int16_t));
+    if (fresh) last_read_seq_ = ready_seq_;
     fresh_ = false;
     taskEXIT_CRITICAL(&lock_);
     return fresh;
@@ -320,6 +321,9 @@ class EspDuplex : public hal::AudioDuplex {
 
   // Frames recorded since start (diagnostics).
   uint32_t frames() const { return frames_; }
+  // Which recorded frame (counting from 0 at start) the last read_frame()
+  // returned: a gap means the app missed frames.
+  uint32_t last_read_seq() const { return last_read_seq_; }
 
   void set_mic_gain(int step) override {
     gain_step_ = step;
@@ -368,6 +372,7 @@ class EspDuplex : public hal::AudioDuplex {
       if (work_pos == kFrameLen) {
         taskENTER_CRITICAL(&lock_);
         ready_.swap(work_);
+        ready_seq_ = frames_;
         fresh_ = true;
         taskEXIT_CRITICAL(&lock_);
         work_pos = 0;
@@ -387,6 +392,8 @@ class EspDuplex : public hal::AudioDuplex {
   portMUX_TYPE lock_ = portMUX_INITIALIZER_UNLOCKED;
   std::vector<int16_t> loop_, pending_, work_, ready_;
   bool fresh_ = false;
+  uint32_t ready_seq_ = 0;      // guarded by lock_
+  uint32_t last_read_seq_ = 0;  // the app's side only
   std::atomic<bool> running_{false};
   std::atomic<bool> done_{true};
   std::atomic<uint32_t> frames_{0};
@@ -395,6 +402,55 @@ class EspDuplex : public hal::AudioDuplex {
   // Accumulated sample-to-sample change per I2S slot (left, right) since start.
   long long slot_energy_[2] = {0, 0};
 };
+
+// Standard base64 of `n` bytes into `out` (4 * ceil(n / 3) chars + NUL).
+void base64(const uint8_t* in, std::size_t n, char* out) {
+  static constexpr char kAlphabet[] =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  std::size_t o = 0;
+  for (std::size_t i = 0; i < n; i += 3) {
+    const uint32_t v = (uint32_t{in[i]} << 16) | (i + 1 < n ? uint32_t{in[i + 1]} << 8 : 0) |
+                       (i + 2 < n ? uint32_t{in[i + 2]} : 0);
+    out[o++] = kAlphabet[(v >> 18) & 63];
+    out[o++] = kAlphabet[(v >> 12) & 63];
+    out[o++] = i + 1 < n ? kAlphabet[(v >> 6) & 63] : '=';
+    out[o++] = i + 2 < n ? kAlphabet[v & 63] : '=';
+  }
+  out[o] = '\0';
+}
+
+// While the sonar screen records ("r"), every received frame goes out over
+// USB as one line, for scripts/sonar_record.py:
+//   SR <seq> <lag> <band> <volume%> <gain step> <base64 of 2400 little-endian int16>
+// <seq> counts recorded frames, so a gap means frames were missed.
+void stream_sonar(App& app, const EspDuplex& duplex) {
+  static bool was_recording = false;
+  static uint32_t last_frames = 0;
+  static char line[4 * (sonar::kFrame * 2 + 2) / 3 + 64];
+  static char b64[4 * (sonar::kFrame * 2 + 2) / 3 + 1];
+  const bool recording = app.sonar_mode() && app.sonar_recording();
+  if (recording != was_recording) {
+    if (recording) {
+      printf("SONAR_REC_BEGIN rate=%lu frame=%d chirp=%d\n",
+             static_cast<unsigned long>(sonar::kSampleRateHz), sonar::kFrame, sonar::kChirpLen);
+    } else {
+      printf("SONAR_REC_END\n");
+    }
+    was_recording = recording;
+    last_frames = app.sonar_frames();
+    return;
+  }
+  if (!recording || app.sonar_frames() == last_frames) return;
+  last_frames = app.sonar_frames();
+  // int16 is little-endian on the ESP32-S3: send the samples' bytes as they are.
+  base64(reinterpret_cast<const uint8_t*>(app.sonar_rx()), sonar::kFrame * sizeof(int16_t), b64);
+  const int len =
+      std::snprintf(line, sizeof line, "SR %lu %d %d %d %d %s\n",
+                    static_cast<unsigned long>(duplex.last_read_seq()), app.sonar().lag(),
+                    app.sonar().band(), app.sonar_volume(), app.sonar_gain(), b64);
+  fwrite(line, 1, static_cast<std::size_t>(len), stdout);
+  fflush(stdout);
+}
 
 }  // namespace
 
@@ -479,6 +535,8 @@ extern "C" void app_main() {
         printf("SONAR_DUMP_END\n");
       }
     }
-    vTaskDelay(pdMS_TO_TICKS(16));
+    stream_sonar(app, duplex);
+    // Recording sends ~130 kB/s: don't idle as long, or frames get missed.
+    vTaskDelay(pdMS_TO_TICKS(app.sonar_recording() ? 2 : 16));
   }
 }

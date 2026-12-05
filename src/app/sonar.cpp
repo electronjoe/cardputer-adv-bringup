@@ -194,6 +194,9 @@ void MotionDetector::reset() {
   frames_ = 0;
   baseline_.fill(0.0f);
   noise_.fill(0.0f);
+  ping_noise_.fill(0.0f);
+  last_.fill(0.0f);
+  prev_.fill(0.0f);
   still_score_ = 0.0;
   score_ = 0.0f;
   strongest_bin_ = 0;
@@ -205,16 +208,23 @@ void MotionDetector::update(const float* cir) {
       baseline_[static_cast<std::size_t>(k)] += cir[k] / kCalibrationFrames;
     }
     ++frames_;
-    return;
-  }
-  if (frames_ < 2 * kCalibrationFrames) {
+  } else if (frames_ < 2 * kCalibrationFrames) {
     for (int k = 0; k < kRangeBins; ++k) {
-      const float r = cir[k] - baseline_[static_cast<std::size_t>(k)];
-      noise_[static_cast<std::size_t>(k)] += r * r / kCalibrationFrames;
+      const auto i = static_cast<std::size_t>(k);
+      const float r = cir[k] - baseline_[i];
+      const float d = cir[k] - last_[i];  // last_ is still the previous CIR here
+      noise_[i] += r * r / kCalibrationFrames;
+      ping_noise_[i] += d * d / kCalibrationFrames;
     }
     ++frames_;
-    return;
+  } else {
+    score_and_adapt(cir);
   }
+  prev_ = last_;
+  for (int k = 0; k < kRangeBins; ++k) last_[static_cast<std::size_t>(k)] = cir[k];
+}
+
+void MotionDetector::score_and_adapt(const float* cir) {
   // Score each window; keep the worst, and its loudest bin.
   float worst = 0.0f;
   int index = 0;
@@ -247,6 +257,33 @@ void MotionDetector::update(const float* cir) {
       b += alpha_ * (cir[k] - b);
     }
   }
+}
+
+void change_row(const MotionDetector& m, ChangeKind kind, int cols, uint8_t* out) {
+  const float* noise = kind == ChangeKind::kRoom ? m.noise() : m.ping_noise();
+  for (int x = 0; x < cols; ++x) {
+    out[x] = 0;
+    if (!m.calibrated()) continue;
+    const int k0 = x * kRangeBins / cols;
+    const int k1 = (x + 1) * kRangeBins / cols;
+    float most = 0.0f;  // largest change power over that bin's noise
+    for (int k = k0; k < k1; ++k) {
+      const float c = kind == ChangeKind::kRoom ? m.residual(k) : m.ping_change(k);
+      const float n = noise[k] > 1e-12f ? noise[k] : 1e-12f;
+      most = std::fmax(most, c * c / n);
+    }
+    if (!(most >= kChangeFloor)) continue;
+    int level = 0;  // 1 + floor(log2(most / kChangeFloor)), exactly
+    std::frexp(most / kChangeFloor, &level);
+    out[x] = static_cast<uint8_t>(level < kChangeLevels ? level : kChangeLevels - 1);
+  }
+}
+
+void Waterfall::push(const uint8_t* row) {
+  auto& dst = rows_[static_cast<std::size_t>(head_)];
+  for (int x = 0; x < kCols; ++x) dst[static_cast<std::size_t>(x)] = row[x];
+  head_ = (head_ + 1) % kRows;
+  if (count_ < kRows) ++count_;
 }
 
 }  // namespace sonar

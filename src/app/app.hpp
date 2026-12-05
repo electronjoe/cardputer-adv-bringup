@@ -37,8 +37,13 @@ class App {
   static constexpr int kSonarDefaultVolume = 80;  // % of full scale
   static constexpr int kSonarDefaultGain = 8;     // 3 dB steps
   static constexpr int kSonarDefaultBand = 1;     // sonar::kBands index
-  // The sonar plot marks the nearest window whose score is above this.
+  // The sonar plot marks the nearest window whose score is above this. The
+  // sonar screen's baseline also stops adapting while the score is above it,
+  // so it doesn't learn a moving hand as part of the room.
   static constexpr float kSonarMarkAbove = 3.0f;
+  // Sonar screen views, cycled with "v": the echo profile, and waterfalls of
+  // change against the still room or against the previous ping.
+  enum class SonarView { kProfile, kRoom, kPing };
 
   // Alarm: it sounds when the motion score stays above the sensitivity's
   // threshold for kAlarmTriggerFrames pings (150 ms), then plays a siren for
@@ -77,6 +82,18 @@ class App {
   bool sonar_mode() const { return sonar_mode_; }
   const sonar::Sonar& sonar() const { return sonar_; }
   const sonar::MotionDetector& sonar_motion() const { return sonar_motion_; }
+  // Fed every ping's own CIR (no averaging): drives the waterfalls.
+  const sonar::MotionDetector& sonar_live() const { return sonar_live_; }
+  SonarView sonar_view() const { return sonar_view_; }
+  const sonar::Waterfall& sonar_waterfall(sonar::ChangeKind kind) const {
+    return kind == sonar::ChangeKind::kRoom ? fall_room_ : fall_ping_;
+  }
+  // "r" on the sonar screen: the firmware streams every received frame over
+  // USB while this is on (scripts/sonar_record.py saves them).
+  bool sonar_recording() const { return sonar_recording_; }
+  // Frames received on the sonar screen since it opened: changes whenever
+  // sonar_rx() holds a new frame.
+  uint32_t sonar_frames() const { return sonar_frames_; }
   bool alarm_mode() const { return alarm_mode_; }
   AlarmState alarm_state() const { return alarm_state_; }
   int alarm_sensitivity() const { return alarm_sensitivity_; }
@@ -113,6 +130,7 @@ class App {
   void play_siren();
   void play_silence();
   bool sonar_ingest();  // true when sonar_avg_ holds a fresh, full average
+  void relearn_sonar();
   void open_alarm();
   void on_alarm_key(char base);
   void update_alarm();
@@ -149,7 +167,14 @@ class App {
   int sonar_gain_ = kSonarDefaultGain;
   bool sonar_dump_ = false;
   sonar::Sonar sonar_;
-  sonar::MotionDetector sonar_motion_{0.05f};
+  sonar::MotionDetector sonar_motion_{0.05f, kSonarMarkAbove};
+  sonar::MotionDetector sonar_live_{0.05f, kSonarMarkAbove};
+  int sonar_live_lag_ = -1;  // lag sonar_live_ learned the room at
+  SonarView sonar_view_ = SonarView::kProfile;
+  sonar::Waterfall fall_room_;
+  sonar::Waterfall fall_ping_;
+  bool sonar_recording_ = false;
+  uint32_t sonar_frames_ = 0;
   sonar::CirAverager sonar_avg_;
   int sonar_avg_lag_ = -1;                             // lag the average was built at
   std::array<int16_t, 4 * sonar::kFrame> sonar_tx_{};  // up to 4 frames (siren)

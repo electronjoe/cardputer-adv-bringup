@@ -33,6 +33,12 @@
             export IDF_TOOLS_PATH="''${IDF_TOOLS_PATH:-$HOME/.espressif}"
           '';
         };
+        # Sonar recording and analysis (scripts/sonar_*.py; `make sonar-record`).
+        # Its own shell, so the default shell's python3 (which ESP-IDF builds
+        # its environment from) stays plain.
+        sonar = pkgs.mkShell {
+          packages = [ (pkgs.python3.withPackages (p: [ p.numpy p.matplotlib p.pyserial ])) ];
+        };
       });
     };
 }

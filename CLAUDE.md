@@ -26,6 +26,7 @@ Most work should be done and checked in the simulator, which takes seconds. Hard
 | `make format` | apply clang-format | after editing C++ |
 | `make fw` / `make flash` / `make monitor` | firmware build, flash, serial monitor | when hardware is plugged in |
 | `make fw-clean` / `make flash-clean` | the same from an empty build dir (~1 min): nothing stale | when a device result looks wrong, before trusting a hardware observation |
+| `make sonar-record NAME=x` / `make sonar-analyze NAME=x` | record raw sonar frames from the device over USB (guided), then plot them | to see what a real room does (docs/SONAR.md) |
 | `make idf-setup` | install the pinned ESP-IDF (`.idf-version`) | once per machine, and after `nix flake update` |
 | `scripts/fetch-resources.sh` | download datasheets into `resources/vendor/` | once per checkout |
 

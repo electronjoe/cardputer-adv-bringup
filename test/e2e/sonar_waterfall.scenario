@@ -1,0 +1,58 @@
+# Sonar waterfalls ("v"): change against distance, one row per ping, newest at
+# the top. The person at 1.5 m walks in to 1.0 m (2.5 cm a step, a step
+# every 3 pings), then stands still. "vs room" keeps showing them where they
+# stopped; "vs ping" (against the last ping) only shows the walk.
+battery 100
+wait 200
+type sonar
+key enter
+wait 2400           # warm-up, lock, averaging, calibration (profile and live)
+key v
+snapshot sonar_room_still
+person 1475
+wait 50
+person 1450
+wait 50
+person 1425
+wait 50
+person 1400
+wait 50
+person 1375
+wait 50
+person 1350
+wait 50
+person 1325
+wait 50
+person 1300
+wait 50
+person 1275
+wait 50
+person 1250
+wait 50
+person 1225
+wait 50
+person 1200
+wait 50
+person 1175
+wait 50
+person 1150
+wait 50
+person 1125
+wait 50
+person 1100
+wait 50
+person 1075
+wait 50
+person 1050
+wait 50
+person 1025
+wait 50
+person 1000
+wait 50
+wait 150
+snapshot sonar_room_walk
+key v
+snapshot sonar_ping_walk
+key r
+key v
+snapshot sonar_profile_rec

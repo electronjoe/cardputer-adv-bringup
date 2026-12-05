@@ -151,6 +151,18 @@ class MotionDetector {
   // Mean squared residual of each bin in the still room (from calibration):
   // how much that bin wobbles on its own, without any movement.
   const float* noise() const { return noise_.data(); }
+  // Mean squared change of each bin from one CIR to the next in the still
+  // room (also from calibration).
+  const float* ping_noise() const { return ping_noise_.data(); }
+  // The last CIR given to update(), against the baseline ("what differs from
+  // the still room") and against the CIR before it ("what changed since the
+  // last ping": only what is moving right now).
+  float residual(int k) const {
+    return last_[static_cast<std::size_t>(k)] - baseline_[static_cast<std::size_t>(k)];
+  }
+  float ping_change(int k) const {
+    return last_[static_cast<std::size_t>(k)] - prev_[static_cast<std::size_t>(k)];
+  }
 
  private:
   float alpha_;
@@ -158,12 +170,58 @@ class MotionDetector {
   int frames_ = 0;
   std::array<float, kRangeBins> baseline_{};
   std::array<float, kRangeBins> noise_{};
+  std::array<float, kRangeBins> ping_noise_{};
+  std::array<float, kRangeBins> last_{};
+  std::array<float, kRangeBins> prev_{};
   double still_score_ = 0.0;
   static constexpr int kWindows = (kRangeBins - kGateStart - kWindowBins) / (kWindowBins / 2) + 1;
   std::array<float, kWindows> window_score_{};  // last frame, before / still_score_
   std::array<int, kWindows> window_bin_{};
   float score_ = 0.0f;
   int strongest_bin_ = 0;
+
+  void score_and_adapt(const float* cir);
+};
+
+// What a waterfall row measures (see change_row).
+enum class ChangeKind {
+  kRoom,  // the last CIR against the learned still room
+  kPing,  // the last CIR against the one before it
+};
+
+// Change levels: 0 is a change power under kChangeFloor times the bin's
+// still-room noise (10 dB), then one level per doubling (3 dB), up to
+// kChangeLevels - 1 (37 dB and more). Doublings, not log10, so every
+// platform rounds alike and the simulator's pixels stay byte-exact.
+constexpr float kChangeFloor = 10.0f;
+constexpr int kChangeLevels = 11;
+
+// One waterfall row: `cols` columns, each an equal slice of the CIR's bins,
+// holding the level of the biggest change in that slice (power over that
+// bin's still-room noise). All 0 until `m` has calibrated.
+void change_row(const MotionDetector& m, ChangeKind kind, int cols, uint8_t* out);
+
+// A scrolling history of change rows: distance across (columns), one row
+// per ping, newest first. A hand moving towards the device draws a slanted
+// line; something that moved and stopped draws a vertical
+// one in the kRoom view and nothing in the kPing view.
+class Waterfall {
+ public:
+  static constexpr int kCols = 224;  // one per pixel of the sonar plot
+  static constexpr int kRows = 72;   // 3.6 s of pings
+
+  void clear() { count_ = 0; }
+  void push(const uint8_t* row);
+  int rows() const { return count_; }
+  // The row pushed `age` pings ago (0 = newest); age < rows().
+  const uint8_t* row(int age) const {
+    return rows_[static_cast<std::size_t>((head_ - 1 - age + 2 * kRows) % kRows)].data();
+  }
+
+ private:
+  std::array<std::array<uint8_t, kCols>, kRows> rows_{};
+  int head_ = 0;  // where the next row goes
+  int count_ = 0;
 };
 
 }  // namespace sonar
