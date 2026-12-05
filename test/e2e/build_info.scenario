@@ -1,0 +1,5 @@
+# Firmware version and image hash, top-right, with a "-dirty" version string
+battery 100
+build 65bd27c-dirty 1a2b3c4d
+wait 1000
+snapshot build_info

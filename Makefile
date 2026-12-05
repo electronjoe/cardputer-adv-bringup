@@ -12,19 +12,27 @@ SHELL := /bin/bash
 NIX := $(if $(IN_NIX_SHELL),,$(if $(shell command -v nix 2>/dev/null),nix develop --command,))
 BAZEL = $(NIX) bazel
 FW_BUILD := build/firmware
+FW_ELF := $(FW_BUILD)/cardputer_adv_bringup.elf
+SHA256 := $(if $(shell command -v sha256sum 2>/dev/null),sha256sum,shasum -a 256)
 OUT := out
 
 IDF_VERSION := $(shell tr -d '[:space:]' < .idf-version)
 IDF_DIR ?= $(HOME)/esp/esp-idf-$(IDF_VERSION)
 # ESP-IDF 6 expects cmake/ninja on PATH; the Nix dev shell provides them.
+# ESP-IDF runs `git describe` only when CMake configures, so after an
+# incremental build the version on screen could lag the tree (e.g. no -dirty).
+# Passing it on every call makes idf.py reconfigure whenever it changes.
+FW_VERSION := $(or $(shell git describe --always --tags --dirty 2>/dev/null),unknown)
 idf = $(NIX) bash -c 'source "$(IDF_DIR)/export.sh" >/dev/null && \
-      idf.py -C firmware -B $(FW_BUILD) -D SDKCONFIG=$(CURDIR)/$(FW_BUILD)/sdkconfig $(1)'
+      idf.py -C firmware -B $(FW_BUILD) -D SDKCONFIG=$(CURDIR)/$(FW_BUILD)/sdkconfig \
+      -D PROJECT_VER=$(FW_VERSION) $(1)'
 PORT ?= $(firstword $(wildcard /dev/cu.usbmodem*) $(wildcard /dev/ttyACM*))
 
 FORMAT_FILES := $(shell find src test firmware/main -name '*.cpp' -o -name '*.hpp')
 
 .PHONY: help check check-fast host e2e snapshot goldens boundaries \
-        format format-check fw fw-size flash monitor idf-setup idf-check clean
+        format format-check fw fw-clean fw-size fw-hash flash flash-clean monitor \
+        sdkconfig-sync idf-setup idf-check clean
 
 help:
 	@echo "make check-fast  bazel test //...: boundaries, format, host build, unit & e2e tests"
@@ -33,8 +41,10 @@ help:
 	@echo "make goldens     accept current renders as the new golden images"
 	@echo "make format      clang-format our sources"
 	@echo "make idf-setup   install the pinned ESP-IDF (once per machine, or after a Python change)"
-	@echo "make fw          build firmware"
+	@echo "make fw          build firmware (incremental)"
+	@echo "make fw-clean    build firmware from an empty build dir: nothing stale"
 	@echo "make flash       flash firmware to PORT=$(or $(PORT),<none found>)"
+	@echo "make flash-clean fw-clean, then flash"
 	@echo "make monitor     serial monitor on PORT"
 
 # `bazel test //...` includes the boundary and format checks (//scripts:*).
@@ -69,16 +79,42 @@ idf-setup:
 idf-check:
 	@test -f "$(IDF_DIR)/export.sh" || { echo "ESP-IDF $(IDF_VERSION) not found at $(IDF_DIR); run make idf-setup"; exit 1; }
 
-fw: idf-check
+# ESP-IDF only applies sdkconfig.defaults when it creates the sdkconfig, so
+# an edit to the defaults is silently ignored by an existing build dir. Drop
+# the generated sdkconfig whenever the defaults are newer, so it is rebuilt.
+sdkconfig-sync:
+	@if [ -f $(FW_BUILD)/sdkconfig ] && [ firmware/sdkconfig.defaults -nt $(FW_BUILD)/sdkconfig ]; then \
+	  echo "firmware/sdkconfig.defaults changed: regenerating $(FW_BUILD)/sdkconfig"; \
+	  rm -f $(FW_BUILD)/sdkconfig; \
+	fi
+
+fw: idf-check sdkconfig-sync
 	$(call idf,build)
-	@$(MAKE) --no-print-directory fw-size
+	@$(MAKE) --no-print-directory fw-size fw-hash
 
 fw-size: idf-check
 	@$(call idf,size) | tail -n 12
 
-flash: idf-check
+# The device shows the same digits as "img ..." on screen and logs them at boot.
+fw-hash:
+	@echo "image hash: $$($(SHA256) $(FW_ELF) | cut -c1-8)  (the device shows \"img <hash>\")"
+
+flash: idf-check sdkconfig-sync
 	@test -n "$(PORT)" || { echo "No device found; plug in the Cardputer or pass PORT=..."; exit 1; }
 	$(call idf,-p $(PORT) flash)
+	@$(MAKE) --no-print-directory fw-hash
+
+# Clean variants: delete the firmware build dir first, so no state from an
+# earlier build (CMake cache, sdkconfig, objects) can leak into the image.
+# About a minute, versus seconds for an incremental build.
+fw-clean:
+	rm -rf $(FW_BUILD)
+	@$(MAKE) --no-print-directory fw
+
+flash-clean:
+	@test -n "$(PORT)" || { echo "No device found; plug in the Cardputer or pass PORT=..."; exit 1; }
+	rm -rf $(FW_BUILD)
+	@$(MAKE) --no-print-directory flash
 
 monitor: idf-check
 	@test -n "$(PORT)" || { echo "No device found; plug in the Cardputer or pass PORT=..."; exit 1; }

@@ -25,10 +25,11 @@ Most work should be done and checked in the simulator, which takes seconds. Hard
 | `make goldens` | accept the current renders as the golden images | only after looking at them (see below) |
 | `make format` | apply clang-format | after editing C++ |
 | `make fw` / `make flash` / `make monitor` | firmware build, flash, serial monitor | when hardware is plugged in |
+| `make fw-clean` / `make flash-clean` | the same from an empty build dir (~1 min): nothing stale | when a device result looks wrong, before trusting a hardware observation |
 | `make idf-setup` | install the pinned ESP-IDF (`.idf-version`) | once per machine, and after `nix flake update` |
 | `scripts/fetch-resources.sh` | download datasheets into `resources/vendor/` | once per checkout |
 
-**The host build is Bazel.** The `make` host targets wrap it. Inside the dev shell you can call it directly: `bazel test //...` (= `make check-fast`), `bazel test //test/e2e:<scenario>`, `bazel run //test/e2e:snapshot`, `bazel run //test/e2e:update_goldens` (= `make goldens`, same rules apply). The firmware stays on ESP-IDF; `bazel run //firmware:build` / `:flash` / `:monitor` just run `make fw` / `make flash` / `make monitor` (args after `--` go to make, e.g. `-- PORT=...`). An optional plan for a Bazel-managed firmware build is in `bazel/FIRMWARE.md`. Toolchain notes are in `bazel/TOOLCHAIN.md`; how the build is laid out and why is in `bazel/README.md`.
+**The host build is Bazel.** The `make` host targets wrap it. Inside the dev shell you can call it directly: `bazel test //...` (= `make check-fast`), `bazel test //test/e2e:<scenario>`, `bazel run //test/e2e:snapshot`, `bazel run //test/e2e:update_goldens` (= `make goldens`, same rules apply). The firmware stays on ESP-IDF; `bazel run //firmware:build` / `:build_clean` / `:flash` / `:flash_clean` / `:monitor` just run the matching `make` targets (args after `--` go to make, e.g. `-- PORT=...`). An optional plan for a Bazel-managed firmware build is in `bazel/FIRMWARE.md`. Toolchain notes are in `bazel/TOOLCHAIN.md`; how the build is laid out and why is in `bazel/README.md`.
 
 `make` runs host tools inside the Nix dev shell (`flake.nix`) automatically. It does the same for firmware targets, because ESP-IDF 6 expects cmake and ninja on PATH.
 
@@ -68,6 +69,7 @@ third_party/          M5GFX, M5Unified as pinned git submodules (do not edit)
 
 ```
 battery 87          # set fake battery %
+build 65bd27c-dirty 1a2b3c4d   # firmware version + image hash (top-right)
 wait 1000           # advance virtual time (16 ms frames)
 type Hello ADV!     # type text (shift handled automatically)
 key backspace       # one key: a character, or space/enter/backspace/tab
@@ -87,4 +89,6 @@ snapshot name       # render -> name.png, compared to test/e2e/goldens/name.png
 - **No compile_commands.json.** The CMake build exported one for clangd; Bazel doesn't by default (hedron_compile_commands could add it).
 - **Shell scripts under `bazel test` see symlinks.** Runfiles are symlinks, which `grep -r` silently skips. Use `find -L` to list the files (see `scripts/check-boundaries.sh`).
 - **Two places pin ESP-IDF.** `.idf-version` and the CI container tag in `.github/workflows/ci.yml` must match.
+- **What is the device running?** The screen shows the git version and `img <8 hex digits>`, the start of the ELF's SHA-256. `make fw` and `make flash` print the same `image hash:`. The hash identifies the exact image; same tree, same hash, clean or incremental. `make` passes `git describe --dirty` as the version on every build (ESP-IDF on its own only reads it at configure time, so it would lag), which costs a CMake reconfigure only when the version changes.
+- **sdkconfig.defaults edits.** ESP-IDF applies `firmware/sdkconfig.defaults` only when it creates `build/firmware/sdkconfig`, so an edit is otherwise silently ignored. `make fw` / `make flash` delete the generated sdkconfig when the defaults are newer. `idf.py menuconfig` edits to `build/firmware/sdkconfig` are lost then; put lasting settings in `sdkconfig.defaults`.
 - **Recovering a device:** if a bad firmware breaks USB, enter download mode. Power switch OFF, hold G0, plug in USB-C, then release.

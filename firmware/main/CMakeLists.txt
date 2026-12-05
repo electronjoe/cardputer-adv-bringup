@@ -7,4 +7,4 @@ idf_component_register(
     ${SRC_ROOT}/app/app.cpp
     ${SRC_ROOT}/app/keymap.cpp
   INCLUDE_DIRS . ${SRC_ROOT}
-  REQUIRES M5Unified M5GFX esp_timer)
+  REQUIRES M5Unified M5GFX esp_timer esp_app_format)

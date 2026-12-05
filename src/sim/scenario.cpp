@@ -181,6 +181,10 @@ int run_scenario(const std::string& script_path, const RunOptions& opts) {
       int pct;
       if (!(ss >> pct)) return error("battery needs a percentage");
       sim.power.set(pct);
+    } else if (cmd == "build") {
+      std::string version, hash;
+      if (!(ss >> version >> hash)) return error("build needs a version and a hash");
+      sim.app.set_build_info(version, hash);
     } else if (cmd == "snapshot") {
       std::string name;
       if (!(ss >> name)) return error("snapshot needs a name");

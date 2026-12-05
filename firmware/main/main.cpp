@@ -4,6 +4,7 @@
 
 #include "app/app.hpp"
 #include "drivers/tca8418.hpp"
+#include "esp_app_desc.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -80,6 +81,14 @@ extern "C" void app_main() {
   if (!keyboard.begin()) ESP_LOGE(kTag, "TCA8418 keyboard not found at 0x%02x", tca8418::kAddress);
 
   static App app(clock, keyboard, power);
+
+  // What is running: the git version (`make` passes `git describe --dirty`) and
+  // the first digits of the ELF's SHA-256, which `make fw` / `make flash` print too.
+  char image_hash[9];
+  esp_app_get_elf_sha256(image_hash, sizeof image_hash);
+  const char* version = esp_app_get_description()->version;
+  ESP_LOGI(kTag, "firmware %s, image %s", version, image_hash);
+  app.set_build_info(version, image_hash);
   static M5Canvas canvas(&M5.Display);
   canvas.setColorDepth(16);
   if (!canvas.createSprite(App::kWidth, App::kHeight)) {

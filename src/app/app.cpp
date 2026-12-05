@@ -1,11 +1,26 @@
 #include "app.hpp"
 
 #include <cstdio>
+#include <utility>
 
 #include "keymap.hpp"
 
 App::App(hal::Clock& clock, hal::Keyboard& keyboard, hal::Power& power)
     : clock_(clock), keyboard_(keyboard), power_(power) {}
+
+namespace {
+
+std::string tail(std::string s, std::size_t max) {
+  if (s.size() > max) s.erase(0, s.size() - max);
+  return s;
+}
+
+}  // namespace
+
+void App::set_build_info(std::string version, std::string image_hash) {
+  build_version_ = tail(std::move(version), kMaxBuildLabel);
+  build_hash_ = tail(std::move(image_hash), kMaxBuildLabel);
+}
 
 void App::update() {
   hal::KeyEvent ev{};
@@ -60,6 +75,11 @@ void App::render(lgfx::LGFX_Sprite& c) const {
     std::snprintf(line, sizeof line, "battery %d%%", batt);
   }
   c.drawString(line, 8, 54);
+
+  c.setTextDatum(lgfx::top_right);
+  if (!build_version_.empty()) c.drawString(build_version_.c_str(), kWidth - 8, 36);
+  if (!build_hash_.empty()) c.drawString(("img " + build_hash_).c_str(), kWidth - 8, 54);
+  c.setTextDatum(lgfx::top_left);
 
   c.drawFastHLine(8, 82, kWidth - 16, kDim);
   c.setTextColor(kAccent, kBg);

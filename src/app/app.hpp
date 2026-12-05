@@ -14,6 +14,8 @@ class App {
   static constexpr int kWidth = 240;
   static constexpr int kHeight = 135;
   static constexpr std::size_t kMaxTyped = 24;
+  // Longer build labels keep their tail (the hash and any -dirty suffix).
+  static constexpr std::size_t kMaxBuildLabel = 16;
 
   App(hal::Clock& clock, hal::Keyboard& keyboard, hal::Power& power);
 
@@ -23,7 +25,14 @@ class App {
   // Draw the whole screen into a kWidth x kHeight canvas.
   void render(lgfx::LGFX_Sprite& canvas) const;
 
+  // Firmware version and image hash, drawn top-right so you can tell what is
+  // running. The device passes esp_app_get_description()->version and the
+  // first hex digits of esp_app_get_elf_sha256(); empty strings draw nothing.
+  void set_build_info(std::string version, std::string image_hash);
+
   const std::string& typed() const { return typed_; }
+  const std::string& build_version() const { return build_version_; }
+  const std::string& build_hash() const { return build_hash_; }
   bool shift_held() const { return shift_held_; }
 
  private:
@@ -34,4 +43,6 @@ class App {
   hal::Power& power_;
   std::string typed_;
   bool shift_held_ = false;
+  std::string build_version_;
+  std::string build_hash_;
 };

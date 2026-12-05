@@ -6,6 +6,7 @@
 //                      space, enter, backspace, tab
 //   type <text>        press each character of <text> (rest of the line)
 //   battery <0-100>    set the fake battery level
+//   build <ver> <hash> set the firmware version and image hash shown top-right
 //   snapshot <name>    render and write <name>.png
 //
 // With a golden directory, each snapshot is compared byte-for-byte against

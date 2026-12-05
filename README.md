@@ -53,6 +53,7 @@ bazel run //test/e2e:snapshot            # = make snapshot
 bazel run //test/e2e:update_goldens      # = make goldens
 bazel run //firmware:build               # = make fw (a wrapper around idf.py)
 bazel run //firmware:flash               # = make flash; add `-- monitor` or `-- PORT=...`
+bazel run //firmware:flash_clean         # = make flash-clean: empty build dir, nothing stale
 bazel run //firmware:monitor             # = make monitor
 ```
 
@@ -95,6 +96,7 @@ See [CLAUDE.md](CLAUDE.md) for the layout, the rules and the scenario format, an
   - core dump: 64 KB
   - LittleFS: about 4.9 MB
 - **Flashing:** USB-C uses the S3's built-in USB Serial/JTAG, so no driver is needed.
+- **What's running:** the screen shows the git version and `img <hash>`. `make fw` / `make flash` print the matching `image hash:`. `make flash-clean` rebuilds from scratch before flashing.
 - **Download mode:** power switch OFF, hold **G0**, plug in USB-C, then release.
 
 ## License

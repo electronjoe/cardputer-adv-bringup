@@ -9,6 +9,20 @@ outputs. It does not cache the build, and ESP-IDF comes from `make idf-setup`
 (`~/esp`, `~/.espressif`), outside Bazel. That keeps idf.py's incremental
 rebuilds, which take seconds while iterating on device code.
 
+Guards against stale builds without Bazel:
+
+- `//firmware:build_clean` / `:flash_clean` (`make fw-clean` / `flash-clean`)
+  delete the build dir first. A clean build takes about a minute.
+- The device shows `img <hash>` (the start of the ELF's SHA-256), and
+  `make fw` / `make flash` print the same `image hash:`. Matching digits mean
+  the device runs exactly the image just built. Same sources give the same
+  hash whether the build was clean or incremental.
+- `make` passes `git describe --dirty` as the firmware version on every build,
+  so the version on screen can't lag the tree as ESP-IDF's configure-time
+  lookup would.
+- `make fw` / `make flash` regenerate `build/firmware/sdkconfig` when
+  `firmware/sdkconfig.defaults` is newer; ESP-IDF otherwise ignores the edit.
+
 ## TODO (optional): let Bazel run the firmware build and own ESP-IDF
 
 Not scheduled. Do it if repeatable builds and dropping `make idf-setup` come to

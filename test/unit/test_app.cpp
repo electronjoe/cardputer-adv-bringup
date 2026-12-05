@@ -64,3 +64,15 @@ TEST(typed_text_is_bounded) {
   CHECK_EQ(f.app.typed().size(), App::kMaxTyped);
   CHECK_EQ(f.app.typed().back(), 'y');
 }
+
+TEST(build_info_is_stored_and_keeps_its_tail) {
+  Fixture f;
+  CHECK_EQ(f.app.build_version(), std::string(""));
+  f.app.set_build_info("65bd27c-dirty", "1a2b3c4d");
+  CHECK_EQ(f.app.build_version(), std::string("65bd27c-dirty"));
+  CHECK_EQ(f.app.build_hash(), std::string("1a2b3c4d"));
+
+  f.app.set_build_info("v1.2.3-14-g65bd27c-dirty", "1a2b3c4d");
+  CHECK_EQ(f.app.build_version().size(), App::kMaxBuildLabel);
+  CHECK_EQ(f.app.build_version(), std::string("4-g65bd27c-dirty"));
+}
