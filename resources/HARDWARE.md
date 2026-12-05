@@ -26,7 +26,9 @@ Run `scripts/fetch-resources.sh` to download the `resources/vendor/` files.
 | PSRAM | none (FN8 = 8 MB in-package flash, no PSRAM) | doc | esp32-s3-datasheet |
 | Battery | 1500 mAh, read through an ADC on G10 (divider ratio 2.0) | doc + src | docs, M5Unified `Power_Class.inl` |
 | Battery note | Docs changelog 2026-07-13: capacity changed from 1750 mAh to 1500 mAh. Earlier units may have 1750 mAh. | doc | docs |
-| Download mode | Power switch OFF, hold G0, connect USB-C, release after power-on | doc | docs |
+| Download mode | Power switch OFF, hold G0, connect USB-C, release after power-on | doc + hw | docs; hw 2026-12-05 |
+| Leaving download mode | A USB reset (`idf.py flash`, `monitor`) can leave the chip in download mode (`boot:0x3 ... waiting for download`, blank screen). Unplug USB with the power switch OFF, then replug without G0. | hw | hw 2026-12-05 |
+| macOS first connect | macOS asks to "Allow accessory to connect"; until allowed, no `/dev/cu.usbmodem*` appears | hw | hw 2026-12-05 |
 | USB | ESP32-S3 built-in USB Serial/JTAG (no driver on macOS; `/dev/cu.usbmodem*`) | doc | esp32-s3-datasheet |
 
 ## Display: ST7789V2, 1.14", 240 x 135
@@ -39,7 +41,7 @@ Run `scripts/fetch-resources.sh` to download the `resources/vendor/` files.
 | DAT / MOSI | G35 | doc + src | docs, m5gfx |
 | SCK | G36 | doc + src | docs, m5gfx |
 | CS | G37 | doc + src | docs, m5gfx |
-| Panel memory offset | x 52, y 40 (native 135x240, landscape via rotation 1) | src | m5gfx `specs::cardputer::panel_st7789v2` |
+| Panel memory offset | x 52, y 40 (native 135x240, landscape via rotation 1) | src + hw | m5gfx `specs::cardputer::panel_st7789v2`; hw 2026-12-05 (border visible on all four edges) |
 
 ## Internal I2C bus: SDA G8, SCL G9 (I2C port 1)
 
@@ -80,7 +82,7 @@ The first self-test on hardware should scan this bus and confirm all three addre
 ## Open questions (resolve on hardware, then update the table)
 
 - [ ] I2C scan finds 0x18, 0x34, 0x68 on G8/G9.
-- [ ] The TCA8418 remap gives the right key for every keycap (type every key in the hello app).
-- [ ] Display offset and rotation: the hello app's 1-pixel orange border shows on all four edges.
+- [ ] The TCA8418 remap gives the right key for every keycap (type every key in the hello app). **Partial, hw 2026-12-05:** letters, numbers, Shift, Backspace, Enter and most symbols (plain and shifted) correct. Still to check: Tab, Fn, Ctrl, Opt, Alt. The hello app ignores these keys without showing them, so it needs a key indicator before they can be tested.
+- [x] Display offset and rotation: the hello app's 1-pixel orange border shows on all four edges. **hw 2026-12-05.**
 - [ ] RGB LED on G21.
 - [ ] Battery reading is plausible at full charge, and whether this unit is 1500 or 1750 mAh.

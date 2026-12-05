@@ -17,7 +17,7 @@ A template for new [M5Stack Cardputer ADV](https://docs.m5stack.com/en/core/Card
 
 - **Simulator and tests:** pass on macOS and Linux. The golden images are byte-identical on both.
 - **Firmware:** builds cleanly in CI and locally.
-- **Hardware:** the firmware has **not yet run on a real Cardputer ADV**. The pins and keyboard decoding come from M5Stack's docs and library source. What still needs confirming on a device is the checklist at the bottom of [resources/HARDWARE.md](resources/HARDWARE.md).
+- **Hardware:** first run on a real Cardputer ADV on 2026-12-05: the firmware flashes and boots, the on-screen image hash matches the build, the display offset is correct, and letters, numbers, symbols, Shift, Backspace and Enter type correctly. What still needs confirming on a device is the checklist at the bottom of [resources/HARDWARE.md](resources/HARDWARE.md).
 
 ## Prerequisites
 
@@ -97,7 +97,7 @@ See [CLAUDE.md](CLAUDE.md) for the layout, the rules and the scenario format, an
   - LittleFS: about 4.9 MB
 - **Flashing:** USB-C uses the S3's built-in USB Serial/JTAG, so no driver is needed.
 - **What's running:** the screen shows the git version and `img <hash>`. `make fw` / `make flash` print the matching `image hash:`. `make flash-clean` rebuilds from scratch before flashing.
-- **Download mode:** power switch OFF, hold **G0**, plug in USB-C, then release.
+- **Download mode:** power switch OFF, hold **G0**, plug in USB-C, then release. On macOS, click **Allow** when asked to let the accessory connect. If the screen stays blank after flashing, the chip is still in download mode: unplug USB with the power switch OFF and plug it back in without holding G0.
 
 ## License
 
