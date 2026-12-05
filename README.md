@@ -8,7 +8,7 @@ A template for new [M5Stack Cardputer ADV](https://docs.m5stack.com/en/core/Card
 - **Agent-ready docs.** `resources/HARDWARE.md` lists every pin and address with its source. Datasheets can be fetched and grepped, and `CLAUDE.md` gives agents their rules.
 - **Few dependencies.**
   - Required: M5GFX and M5Unified (pinned submodules), plus ESP-IDF at a pinned version.
-  - Host build only: SDL2, because M5GFX needs it to compile on desktop.
+  - Host build only: SDL2 on macOS, because M5GFX needs a desktop backend. Linux needs nothing extra.
   - No test framework, PNG library or Arduino.
 
 ![hello screen](test/e2e/goldens/hello_boot.png)
@@ -27,7 +27,7 @@ make fw                # build firmware
 make flash monitor     # with the Cardputer plugged in
 ```
 
-**Without Nix:** install cmake, ninja, pkg-config, SDL2 and clang-format yourself. `make` uses them from your PATH.
+**Without Nix:** install cmake, ninja, pkg-config, clang-format (and SDL2 on macOS) yourself. `make` uses them from your PATH.
 
 ## Starting a new project from this template
 

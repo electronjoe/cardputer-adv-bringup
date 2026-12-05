@@ -28,21 +28,34 @@ if(SANITIZE)
 endif()
 
 # --- M5GFX (third_party/M5GFX, pinned submodule) ---------------------------
-# On desktop, M5GFX needs SDL2 to compile. We only draw into in-memory
-# canvases (M5Canvas), so no window is ever opened and tests stay headless.
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
+# On desktop, M5GFX needs a platform backend to compile. We only draw into
+# in-memory canvases (M5Canvas), so no window or device is ever opened:
+#  - Linux: the framebuffer backend (system headers only, no SDL).
+#  - macOS: the SDL backend. (Nix's SDL2 is sdl2-compat, which loads SDL3 at
+#    process start; that fails on Linux CI, hence the split.)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  set(M5GFX_PLATFORM_DEFINE LGFX_LINUX_FB)
+  set(M5GFX_PLATFORM_LIBS pthread)
+else()
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
+  set(M5GFX_PLATFORM_DEFINE LGFX_SDL)
+  set(M5GFX_PLATFORM_LIBS PkgConfig::SDL2)
+endif()
 
 file(GLOB_RECURSE M5GFX_SOURCES CONFIGURE_DEPENDS
      ${CMAKE_SOURCE_DIR}/third_party/M5GFX/src/*.cpp
      ${CMAKE_SOURCE_DIR}/third_party/M5GFX/src/*.c)
+# M5GFX.cpp is the physical-display class (board detection, panel setup). The
+# host only uses in-memory canvases, and that file assumes SDL on every desktop.
+list(FILTER M5GFX_SOURCES EXCLUDE REGEX "/src/M5GFX\\.cpp$")
 add_library(m5gfx STATIC ${M5GFX_SOURCES})
 target_include_directories(m5gfx SYSTEM PUBLIC ${CMAKE_SOURCE_DIR}/third_party/M5GFX/src)
-target_compile_definitions(m5gfx PUBLIC LGFX_SDL)
+target_compile_definitions(m5gfx PUBLIC ${M5GFX_PLATFORM_DEFINE})
 # Third-party: no warnings, no sanitizers (it does intentional misaligned 16-bit
 # stores, fine on the ESP32 and Apple silicon but UB to UBSan).
 target_compile_options(m5gfx PRIVATE -w -fno-sanitize=all)
-target_link_libraries(m5gfx PUBLIC PkgConfig::SDL2)
+target_link_libraries(m5gfx PUBLIC ${M5GFX_PLATFORM_LIBS})
 
 # --- Our code ----------------------------------------------------------------
 set(WARNINGS -Wall -Wextra -Werror)

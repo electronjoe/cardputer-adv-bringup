@@ -71,6 +71,6 @@ snapshot name       # render -> name.png, compared to test/e2e/goldens/name.png
 ## Gotchas
 
 - **ASan on macOS:** ASan from Nix's LLVM deadlocks at startup on macOS 26. macOS host builds therefore use UBSan only, and Linux CI runs ASan + UBSan.
-- **M5GFX on desktop:** it needs SDL2 to compile, but tests only draw into an `M5Canvas` and never open a window. M5GFX is built without sanitizers because it does intentional misaligned stores.
+- **M5GFX on desktop:** it needs a platform backend to compile. Linux uses its framebuffer backend; macOS uses SDL2. Nix's SDL2 is sdl2-compat, which aborts at startup on Linux when SDL3 can't load. Tests only draw into an `M5Canvas` and never open a window or device. M5GFX is built without sanitizers because it does intentional misaligned stores.
 - **Golden images are byte-exact.** Our PNG writer is deterministic, so any pixel change fails the test.
 - **Recovering a device:** if a bad firmware breaks USB, enter download mode. Power switch OFF, hold G0, plug in USB-C, then release.

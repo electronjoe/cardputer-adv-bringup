@@ -14,11 +14,14 @@
             cmake
             ninja
             pkg-config
-            SDL2           # M5GFX's desktop backend; tests draw headless into M5Canvas
             clang-tools    # clang-format, clang-tidy
             poppler-utils  # pdftotext, for resources/
             python3        # ESP-IDF's installer and scripts
             git
+          ] ++ pkgs.lib.optionals pkgs.stdenv.isDarwin [
+            # M5GFX's macOS desktop backend (tests still draw headless into
+            # M5Canvas). Linux uses M5GFX's framebuffer backend instead.
+            SDL2
           ];
           # ESP-IDF itself is not from Nix: scripts/setup-idf.sh installs the
           # pinned version (see .idf-version) with Espressif's own installer.
