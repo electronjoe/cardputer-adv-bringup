@@ -51,11 +51,14 @@ bazel test //...                         # = make check-fast
 bazel test //test/e2e:typing             # one scenario
 bazel run //test/e2e:snapshot            # = make snapshot
 bazel run //test/e2e:update_goldens      # = make goldens
-bazel run //firmware                     # = make fw (a wrapper around idf.py)
+bazel run //firmware:build               # = make fw (a wrapper around idf.py)
+bazel run //firmware:flash               # = make flash; add `-- monitor` or `-- PORT=...`
+bazel run //firmware:monitor             # = make monitor
 ```
 
 - **Toolchain:** Bazel's auto-configured C++ toolchain, fed by the dev shell's compiler: Nix clang on macOS, Nix gcc on Linux. It isn't hermetic. [bazel/TOOLCHAIN.md](bazel/TOOLCHAIN.md) covers the details, the hermetic options and a recommendation.
 - **E2E failures:** renders and `.diff.png` files land in `bazel-testlogs/test/e2e/<scenario>/test.outputs/`.
+- **Firmware:** the `//firmware:*` targets only wrap `make`; Bazel doesn't cache or track the ESP-IDF build. [bazel/FIRMWARE.md](bazel/FIRMWARE.md) sketches an optional move to a Bazel-managed ESP-IDF and firmware image.
 - **History:** Bazel replaced a CMake host build after the two ran side by side in CI. [bazel/README.md](bazel/README.md) records what changed and what the port turned up, including stricter dependency checks and extra warnings.
 
 ## Starting a new project from this template

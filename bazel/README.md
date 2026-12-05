@@ -17,7 +17,7 @@ and its options, see [TOOLCHAIN.md](TOOLCHAIN.md).
 | `//test/e2e:<scenario>` | `e2e.<scenario>` |
 | `//scripts:check_boundaries`, `//scripts:check_format` | `make boundaries`, `make format-check` |
 | `bazel run //test/e2e:update_goldens` / `:snapshot` | `make goldens` / `make snapshot` |
-| `bazel run //firmware` | `make fw` (a wrapper; still idf.py) |
+| `bazel run //firmware:build` / `:flash` / `:monitor` | `make fw` / `make flash` / `make monitor` (wrappers; still idf.py, see [FIRMWARE.md](FIRMWARE.md)) |
 | `make check-fast`, `make e2e`, `make snapshot`, `make goldens` | same names, now wrapping Bazel |
 | `@host_sdl2`, `@host_tools` (`bazel/host.bzl`) | `pkg_check_modules(SDL2)`, clang-format on PATH |
 

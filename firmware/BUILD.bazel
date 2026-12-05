@@ -1,14 +1,42 @@
 load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
 
-# The firmware stays on ESP-IDF (idf.py + CMake). This is only a convenience:
-#   bazel run //firmware                  # = make fw
-#   bazel run //firmware -- flash monitor # = make flash monitor
-# It runs `make` in the source tree with your environment, so it is exactly as
-# (un)hermetic as `make fw`: ESP-IDF, its toolchain and Python env come from
-# ~/esp and ~/.espressif, not from Bazel. Bazel does not cache or track it.
+# The firmware stays on ESP-IDF (idf.py + CMake). These targets are only a
+# convenience over the make targets:
+#
+#   bazel run //firmware:build              # = make fw
+#   bazel run //firmware:flash              # = make flash (idf.py builds first)
+#   bazel run //firmware:monitor            # = make monitor (Ctrl-] to exit)
+#   bazel run //firmware:flash -- monitor   # flash, then monitor
+#   bazel run //firmware:flash -- PORT=/dev/cu.usbmodem1101
+#   bazel run //firmware                    # = //firmware:build
+#
+# Anything after `--` is passed to make, so extra targets and variables such
+# as PORT work. They run `make` in the source tree with your environment, so
+# they are exactly as (un)hermetic as `make fw`: ESP-IDF, its toolchain and
+# Python env come from ~/esp and ~/.espressif, not from Bazel. Bazel does not
+# cache or track the firmware build. See bazel/FIRMWARE.md for how it could.
+
 sh_binary(
-    name = "firmware",
+    name = "build",
     srcs = ["make.sh"],
+    args = ["fw"],
+)
+
+sh_binary(
+    name = "flash",
+    srcs = ["make.sh"],
+    args = ["flash"],
+)
+
+sh_binary(
+    name = "monitor",
+    srcs = ["make.sh"],
+    args = ["monitor"],
+)
+
+alias(
+    name = "firmware",
+    actual = ":build",
 )
 
 filegroup(

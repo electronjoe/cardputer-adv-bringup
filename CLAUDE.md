@@ -28,7 +28,7 @@ Most work should be done and checked in the simulator, which takes seconds. Hard
 | `make idf-setup` | install the pinned ESP-IDF (`.idf-version`) | once per machine, and after `nix flake update` |
 | `scripts/fetch-resources.sh` | download datasheets into `resources/vendor/` | once per checkout |
 
-**The host build is Bazel.** The `make` host targets wrap it. Inside the dev shell you can call it directly: `bazel test //...` (= `make check-fast`), `bazel test //test/e2e:<scenario>`, `bazel run //test/e2e:snapshot`, `bazel run //test/e2e:update_goldens` (= `make goldens`, same rules apply). The firmware stays on ESP-IDF; `bazel run //firmware` just runs `make fw`. Toolchain notes are in `bazel/TOOLCHAIN.md`; how the build is laid out and why is in `bazel/README.md`.
+**The host build is Bazel.** The `make` host targets wrap it. Inside the dev shell you can call it directly: `bazel test //...` (= `make check-fast`), `bazel test //test/e2e:<scenario>`, `bazel run //test/e2e:snapshot`, `bazel run //test/e2e:update_goldens` (= `make goldens`, same rules apply). The firmware stays on ESP-IDF; `bazel run //firmware:build` / `:flash` / `:monitor` just run `make fw` / `make flash` / `make monitor` (args after `--` go to make, e.g. `-- PORT=...`). An optional plan for a Bazel-managed firmware build is in `bazel/FIRMWARE.md`. Toolchain notes are in `bazel/TOOLCHAIN.md`; how the build is laid out and why is in `bazel/README.md`.
 
 `make` runs host tools inside the Nix dev shell (`flake.nix`) automatically. It does the same for firmware targets, because ESP-IDF 6 expects cmake and ninja on PATH.
 

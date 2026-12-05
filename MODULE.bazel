@@ -3,7 +3,8 @@
 #   bazel test //...                         # = make check-fast
 #   bazel run //test/e2e:update_goldens      # = make goldens
 #   bazel run //test/e2e:snapshot            # = make snapshot
-#   bazel run //firmware                     # = make fw (ESP-IDF, not hermetic)
+#   bazel run //firmware:build               # = make fw (ESP-IDF, not hermetic)
+#   bazel run //firmware:flash               # = make flash
 #
 # Run inside the Nix dev shell (direnv or `nix develop`): the C++ toolchain is
 # Bazel's auto-configured one, which picks up the shell's CC (clang on macOS,
