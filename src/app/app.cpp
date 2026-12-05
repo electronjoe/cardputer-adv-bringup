@@ -1,5 +1,6 @@
 #include "app.hpp"
 
+#include <cmath>
 #include <cstdio>
 #include <utility>
 
@@ -7,8 +8,8 @@
 #include "keymap.hpp"
 
 App::App(hal::Clock& clock, hal::Keyboard& keyboard, hal::Power& power, hal::IrTransmitter& ir,
-         hal::Microphone& mic)
-    : clock_(clock), keyboard_(keyboard), power_(power), ir_(ir), mic_(mic) {
+         hal::Microphone& mic, hal::AudioDuplex& duplex)
+    : clock_(clock), keyboard_(keyboard), power_(power), ir_(ir), mic_(mic), duplex_(duplex) {
   bars_db_.fill(spectrum::kFloorDb);
 }
 
@@ -52,6 +53,7 @@ void App::update() {
   hal::KeyEvent ev{};
   while (keyboard_.poll(ev)) on_key(ev);
   if (mic_mode_) update_mic();
+  if (sonar_mode_) update_sonar();
 }
 
 void App::on_key(const hal::KeyEvent& ev) {
@@ -64,6 +66,10 @@ void App::on_key(const hal::KeyEvent& ev) {
 
   if (ir_mode_) {
     on_ir_key(base);
+    return;
+  }
+  if (sonar_mode_) {
+    on_sonar_key(base);
     return;
   }
   if (mic_mode_) {
@@ -80,6 +86,7 @@ void App::on_key(const hal::KeyEvent& ev) {
   } else if (ch == keymap::kEnter) {
     if (typed_ == "ir" || typed_ == "IR") ir_mode_ = true;
     if (typed_ == "mic" || typed_ == "MIC") open_mic();
+    if (typed_ == "sonar" || typed_ == "SONAR") open_sonar();
     typed_.clear();
   } else if (ch >= ' ' && ch <= '~') {
     if (typed_.size() >= kMaxTyped) typed_.erase(0, 1);
@@ -112,6 +119,10 @@ void App::render(lgfx::LGFX_Sprite& c) const {
   }
   if (mic_mode_) {
     render_mic(c);
+    return;
+  }
+  if (sonar_mode_) {
+    render_sonar(c);
     return;
   }
 
@@ -150,7 +161,7 @@ void App::render(lgfx::LGFX_Sprite& c) const {
   c.drawString(shown.c_str(), 20, 92);
 
   c.setTextColor(kDim, kBg);
-  c.drawString(shift_held_ ? "SHIFT" : "type ir or mic, then enter", 8, 114);
+  c.drawString(shift_held_ ? "SHIFT" : "type ir, mic or sonar + enter", 8, 114);
 }
 
 void App::render_ir(lgfx::LGFX_Sprite& c) const {
@@ -288,4 +299,166 @@ void App::render_mic(lgfx::LGFX_Sprite& c) const {
   c.drawString(line, 8, 123);
   c.setTextDatum(lgfx::top_right);
   c.drawString("del: back", kWidth - 8, 123);
+}
+
+void App::open_sonar() {
+  sonar_mode_ = true;
+  sonar_warmup_ = kSonarWarmupFrames;
+  sonar_tx_dirty_ = true;
+  sonar_.unlock();
+  sonar_motion_.reset();
+  sonar_ok_ = duplex_.start();
+  duplex_.set_mic_gain(sonar_gain_);
+}
+
+void App::on_sonar_key(char base) {
+  switch (base) {
+    case keymap::kBackspace:
+      duplex_.stop();
+      sonar_mode_ = false;
+      return;
+    case '=':
+      if (sonar_volume_ < 100) sonar_volume_ += 10;
+      sonar_tx_dirty_ = true;
+      break;
+    case '-':
+      if (sonar_volume_ > 10) sonar_volume_ -= 10;
+      sonar_tx_dirty_ = true;
+      break;
+    case ']':
+      if (sonar_gain_ < 10) duplex_.set_mic_gain(++sonar_gain_);
+      break;
+    case '[':
+      if (sonar_gain_ > 0) duplex_.set_mic_gain(--sonar_gain_);
+      break;
+    case 'b':
+      sonar_.set_band((sonar_.band() + 1) % static_cast<int>(sonar::kBands.size()));
+      sonar_tx_dirty_ = true;
+      break;
+    default:
+      return;
+  }
+  sonar_motion_.reset();  // the echoes changed: learn the room again
+}
+
+void App::update_sonar() {
+  if (!sonar_ok_) return;
+  if (sonar_tx_dirty_) {
+    sonar_.fill_tx(static_cast<float>(sonar_volume_) / 100.0f, sonar_tx_.data());
+    sonar_tx_dirty_ = false;
+  }
+  if (!duplex_.exchange(sonar_tx_.data(), sonar_rx_.data(), sonar_tx_.size())) {
+    sonar_ok_ = false;
+    return;
+  }
+  if (sonar_warmup_ > 0) {
+    --sonar_warmup_;
+    return;
+  }
+  sonar_.process(sonar_rx_.data());
+  sonar_motion_.update(sonar_.cir());
+}
+
+void App::render_sonar(lgfx::LGFX_Sprite& c) const {
+  // Plot: distance 0..kRangeBins across kPlotW px; height = dB below the
+  // direct path, kPlotDb at the bottom.
+  constexpr int kPlotLeft = 8;
+  constexpr int kPlotW = kWidth - 16;
+  constexpr int kPlotTop = 30;
+  constexpr int kPlotBottom = 102;
+  constexpr float kPlotDb = 60.0f;
+  constexpr uint16_t kEcho = 0xBDF7;  // light grey
+  constexpr uint16_t kGate = 0x0008;  // darker than the background
+
+  c.setTextDatum(lgfx::top_left);
+  c.setFont(&fonts::FreeSansBold9pt7b);
+  c.setTextColor(TFT_WHITE, kBg);
+  c.drawString("Sonar", 8, 8);
+  c.setFont(&fonts::Font2);
+  c.setTextDatum(lgfx::top_right);
+  c.setTextColor(kAccent, kBg);
+  c.drawString(sonar::kBands[static_cast<std::size_t>(sonar_.band())].name, kWidth - 8, 10);
+
+  const int gate_x = kPlotLeft + sonar::kGateStart * kPlotW / sonar::kRangeBins;
+  c.fillRect(kPlotLeft, kPlotTop, gate_x - kPlotLeft, kPlotBottom - kPlotTop, kGate);
+
+  const char* status = nullptr;
+  if (!sonar_ok_) {
+    status = "audio FAILED";
+  } else if (sonar_warmup_ > 0) {
+    status = "starting...";
+  } else if (!sonar_.locked()) {
+    status = "no echo lock";
+  }
+  if (status != nullptr) {
+    c.setTextDatum(lgfx::middle_center);
+    c.setTextColor(sonar_ok_ ? kDim : kError, kBg);
+    c.drawString(status, kWidth / 2, (kPlotTop + kPlotBottom) / 2);
+  } else {
+    const float* cir = sonar_.cir();
+    const float* base = sonar_motion_.baseline();
+    const bool motion = sonar_motion_.calibrated();
+    const float direct = std::fabs(cir[0]) > 0.0f ? std::fabs(cir[0]) : 1.0f;
+    auto height = [&](float amplitude) {
+      const float db = spectrum::db10(amplitude * amplitude / (direct * direct));
+      const float h = (db + kPlotDb) / kPlotDb * static_cast<float>(kPlotBottom - kPlotTop);
+      return h <= 0.0f
+                 ? 0
+                 : (h >= kPlotBottom - kPlotTop ? kPlotBottom - kPlotTop : static_cast<int>(h));
+    };
+    for (int x = 0; x < kPlotW; ++x) {
+      const int k0 = x * sonar::kRangeBins / kPlotW;
+      const int k1 = (x + 1) * sonar::kRangeBins / kPlotW;
+      float echo = 0.0f, moved = 0.0f;
+      for (int k = k0; k < k1; ++k) {
+        echo = std::fmax(echo, std::fabs(cir[k]));
+        if (motion && k >= sonar::kGateStart) moved = std::fmax(moved, std::fabs(cir[k] - base[k]));
+      }
+      const int he = height(echo);
+      if (he > 0) c.drawFastVLine(kPlotLeft + x, kPlotBottom - he, he, kEcho);
+      const int hm = height(moved);
+      if (hm > 0) c.drawFastVLine(kPlotLeft + x, kPlotBottom - hm, hm, kAccent);
+    }
+  }
+  c.drawFastHLine(kPlotLeft, kPlotBottom, kPlotW, kDim);
+
+  c.setFont(&fonts::Font0);
+  c.setTextColor(kDim, kBg);
+  c.setTextDatum(lgfx::top_center);
+  struct Mark {
+    float m;
+    const char* text;
+  };
+  for (const Mark& mk :
+       {Mark{0.5f, "0.5m"}, Mark{1.0f, "1m"}, Mark{1.5f, "1.5m"}, Mark{2.0f, "2m"}}) {
+    const int x =
+        kPlotLeft + static_cast<int>(mk.m / sonar::kMetersPerBin) * kPlotW / sonar::kRangeBins;
+    c.drawFastVLine(x, kPlotBottom + 1, 2, kDim);
+    c.drawString(mk.text, x, kPlotBottom + 4);
+  }
+
+  char line[64];
+  c.setTextDatum(lgfx::top_left);
+  const float score = sonar_motion_.score();
+  const int tenths = score > 999.0f ? 9999 : static_cast<int>(score * 10.0f + 0.5f);
+  if (sonar_motion_.calibrated() && score > 999.0f) {
+    std::snprintf(line, sizeof line, "motion >999x");
+  } else if (sonar_motion_.calibrated()) {
+    std::snprintf(line, sizeof line, "motion %d.%dx", tenths / 10, tenths % 10);
+  } else {
+    std::snprintf(line, sizeof line, "motion --");
+  }
+  c.drawString(line, 8, 115);
+  const int in_pct = sonar_.rx_peak() * 100 / 32767;
+  std::snprintf(line, sizeof line, "in %d%%", in_pct);
+  c.setTextColor(in_pct >= 95 ? kError : kDim, kBg);
+  c.drawString(line, 100, 115);
+  c.setTextColor(kDim, kBg);
+  c.setTextDatum(lgfx::top_right);
+  std::snprintf(line, sizeof line, "lag %d", sonar_.lag());
+  c.drawString(line, kWidth - 8, 115);
+  c.setTextDatum(lgfx::top_left);
+  std::snprintf(line, sizeof line, "-= vol %d%%  [] gain %ddB  b band", sonar_volume_,
+                sonar_gain_ * 3);
+  c.drawString(line, 8, 125);
 }

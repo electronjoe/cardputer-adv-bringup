@@ -12,3 +12,6 @@ CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 
 # Save a core dump to flash on panic; read it back with `idf.py coredump-info`.
 CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
+
+# 240 MHz: the sonar's matched filter runs ~350k multiply-adds every 50 ms.
+CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y

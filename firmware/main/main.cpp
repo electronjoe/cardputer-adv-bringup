@@ -3,10 +3,12 @@
 #include <M5Unified.h>
 
 #include <atomic>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 
 #include "app/app.hpp"
+#include "driver/i2s_std.h"
 #include "driver/rmt_tx.h"
 #include "drivers/tca8418.hpp"
 #include "esp_app_desc.h"
@@ -199,6 +201,121 @@ class M5Microphone : public hal::Microphone {
   bool running_ = false;
 };
 
+// Speaker and mic together on one I2S port, so both share a clock (see
+// hal::AudioDuplex). M5Unified drives them on separate ports that can't run at
+// the same time, so its Speaker and Mic are stopped first and the ES8311 is set
+// up here for both directions. Pins and the codec address are from
+// resources/HARDWARE.md; the register values are M5Unified's speaker and mic
+// settings for this board, merged.
+class EspDuplex : public hal::AudioDuplex {
+ public:
+  bool start() override {
+    M5.Speaker.end();
+    M5.Mic.end();
+    i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+    chan.dma_desc_num = 8;
+    chan.dma_frame_num = 480;  // 8 x 10 ms of buffering each way
+    chan.auto_clear = true;    // play silence, not stale audio, if we fall behind
+    if (i2s_new_channel(&chan, &tx_, &rx_) != ESP_OK) return false;
+    i2s_std_config_t std = {};
+    std.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(hal::kDuplexSampleRateHz);
+    std.slot_cfg =
+        I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
+    std.gpio_cfg.mclk = I2S_GPIO_UNUSED;  // the ES8311 makes its MCLK from BCLK
+    std.gpio_cfg.bclk = GPIO_NUM_41;
+    std.gpio_cfg.ws = GPIO_NUM_43;
+    std.gpio_cfg.dout = GPIO_NUM_42;
+    std.gpio_cfg.din = GPIO_NUM_46;
+    if (i2s_channel_init_std_mode(tx_, &std) != ESP_OK ||
+        i2s_channel_init_std_mode(rx_, &std) != ESP_OK || i2s_channel_enable(tx_) != ESP_OK ||
+        i2s_channel_enable(rx_) != ESP_OK) {
+      stop();
+      return false;
+    }
+    // The codec is configured with BCLK running: it only arms its capture
+    // path from a SYSTEM (0x0D) write made while the clock runs (M5Unified).
+    static constexpr uint8_t kInit[][2] = {
+        {0x00, 0x80},  // reset / power on the state machine
+        {0x01, 0xBF},  // clocks: MCLK from BCLK; ADC and DAC clocks on
+        {0x02, 0x18},  // MCLK = BCLK x 8 (= 256 fs with 32-bit stereo frames)
+        {0x0D, 0x01},  // power up analog
+        {0x0E, 0x02},  // enable the PGA and ADC modulator
+        {0x12, 0x00},  // power up the DAC
+        {0x13, 0x10},  // enable the output driver
+        {0x17, 0xBF},  // ADC volume 0 dB
+        {0x1C, 0x6A},  // ADC: bypass EQ, remove DC
+        {0x32, 0xBF},  // DAC volume 0 dB
+        {0x37, 0x08},  // DAC: bypass EQ
+    };
+    bool ok = true;
+    for (const auto& r : kInit) ok &= write(r[0], r[1]);
+    set_mic_gain(gain_step_);
+    for (int i = 0; i < 3; ++i) {  // arm capture, as M5Unified does (+30/60/90 ms)
+      vTaskDelay(pdMS_TO_TICKS(30));
+      ok &= write(0x0D, 0x01);
+    }
+    channel_ = -1;
+    return ok;
+  }
+
+  void stop() override {
+    if (tx_) {
+      i2s_channel_disable(tx_);
+      i2s_del_channel(tx_);
+      tx_ = nullptr;
+    }
+    if (rx_) {
+      i2s_channel_disable(rx_);
+      i2s_del_channel(rx_);
+      rx_ = nullptr;
+    }
+    write(0x0D, 0xFC);  // power down analog
+    write(0x00, 0x00);
+  }
+
+  bool exchange(const int16_t* tx, int16_t* rx, std::size_t count) override {
+    if (!tx_ || !rx_) return false;
+    for (std::size_t off = 0; off < count; off += kChunk) {
+      const std::size_t n = count - off < kChunk ? count - off : kChunk;
+      for (std::size_t i = 0; i < n; ++i) tx_buf_[2 * i] = tx_buf_[2 * i + 1] = tx[off + i];
+      std::size_t done = 0;
+      if (i2s_channel_write(tx_, tx_buf_, n * 4, &done, 1000) != ESP_OK) return false;
+      if (i2s_channel_read(rx_, rx_buf_, n * 4, &done, 1000) != ESP_OK) return false;
+      if (channel_ < 0) {  // which slot carries the mic: decided once, by energy
+        long left = 0, right = 0;
+        for (std::size_t i = 0; i < n; ++i) {
+          left += std::abs(rx_buf_[2 * i]);
+          right += std::abs(rx_buf_[2 * i + 1]);
+        }
+        if (left + right > 0) channel_ = right > left ? 1 : 0;
+      }
+      const int ch = channel_ < 0 ? 0 : channel_;
+      for (std::size_t i = 0; i < n; ++i) rx[off + i] = rx_buf_[2 * i + ch];
+    }
+    return true;
+  }
+
+  void set_mic_gain(int step) override {
+    gain_step_ = step;
+    write(0x14, static_cast<uint8_t>(0x10 | (step & 0x0F)));  // Mic1p/n input, PGA gain
+  }
+
+ private:
+  static constexpr uint8_t kEs8311 = 0x18;
+  static constexpr std::size_t kChunk = 240;  // 5 ms
+
+  static bool write(uint8_t reg, uint8_t value) {
+    return M5.In_I2C.writeRegister8(kEs8311, reg, value, kI2cHz);
+  }
+
+  i2s_chan_handle_t tx_ = nullptr;
+  i2s_chan_handle_t rx_ = nullptr;
+  int16_t tx_buf_[kChunk * 2] = {};
+  int16_t rx_buf_[kChunk * 2] = {};
+  int channel_ = -1;
+  int gain_step_ = 0;
+};
+
 }  // namespace
 
 extern "C" void app_main() {
@@ -219,7 +336,8 @@ extern "C" void app_main() {
   if (!ir.begin()) ESP_LOGE(kTag, "IR transmitter on G%d failed to start", RmtIrTransmitter::kPin);
 
   static M5Microphone mic;
-  static App app(clock, keyboard, power, ir, mic);
+  static EspDuplex duplex;
+  static App app(clock, keyboard, power, ir, mic, duplex);
 
   // What is running: the git version (`make` passes `git describe --dirty`) and
   // the first digits of the ELF's SHA-256, which `make fw` / `make flash` print too.

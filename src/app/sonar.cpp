@@ -1,0 +1,182 @@
+#include "sonar.hpp"
+
+#include <cmath>
+
+namespace sonar {
+namespace {
+
+constexpr double kChirpSeconds = static_cast<double>(kChirpLen) / kSampleRateHz;
+constexpr double kTukeyAlpha = 0.25;  // tapered fraction of the chirp
+constexpr double kTwoPi = 6.283185307179586;
+constexpr int kTrackWindow = 8;  // samples the direct path may slip per frame
+
+}  // namespace
+
+double sin_turns(double turns) {
+  double f = turns - std::floor(turns);  // [0, 1); floor is exact
+  double sign = 1.0;
+  if (f >= 0.5) {
+    f -= 0.5;
+    sign = -1.0;
+  }
+  if (f > 0.25) f = 0.5 - f;  // [0, 0.25]: sin is symmetric about a quarter turn
+  const double x = kTwoPi * f;
+  const double x2 = x * x;
+  // Taylor series to x^15: error below 1e-11 on [0, pi/2].
+  double s = 1.0 / 1307674368000.0;
+  s = 1.0 / 6227020800.0 - x2 * s;
+  s = 1.0 / 39916800.0 - x2 * s;
+  s = 1.0 / 362880.0 - x2 * s;
+  s = 1.0 / 5040.0 - x2 * s;
+  s = 1.0 / 120.0 - x2 * s;
+  s = 1.0 / 6.0 - x2 * s;
+  s = 1.0 - x2 * s;
+  return sign * x * s;
+}
+
+double chirp_at(double t, const Band& band) {
+  if (t < 0.0 || t >= kChirpSeconds) return 0.0;
+  const double f0 = band.f0_hz, f1 = band.f1_hz;
+  const double turns = f0 * t + (f1 - f0) / (2.0 * kChirpSeconds) * t * t;
+  // Tukey window: raised-cosine ramps over the first and last 1.25 ms.
+  const double ramp = kTukeyAlpha * kChirpSeconds / 2.0;
+  double w = 1.0;
+  const double edge = t < ramp ? t : (kChirpSeconds - t < ramp ? kChirpSeconds - t : -1.0);
+  if (edge >= 0.0) w = 0.5 - 0.5 * sin_turns(edge / (2.0 * ramp) + 0.25);  // 0.5 - 0.5 cos
+  return w * sin_turns(turns);
+}
+
+Sonar::Sonar() { set_band(0); }
+
+void Sonar::set_band(int index) {
+  band_ = index;
+  const Band& band = kBands[static_cast<std::size_t>(index)];
+  for (int n = 0; n < kChirpLen; ++n) {
+    chirp_[static_cast<std::size_t>(n)] =
+        static_cast<float>(chirp_at(static_cast<double>(n) / kSampleRateHz, band));
+  }
+  // Normalise so CIR values are echo amplitudes in sample units.
+  double energy = 0.0;
+  for (float c : chirp_) energy += static_cast<double>(c) * c;
+  for (float& c : chirp_) c = static_cast<float>(c / energy);
+
+  // Butterworth high-pass 3 kHz below the band: keeps voices and room noise
+  // out of the matched filter.
+  const double w0 = (band.f0_hz - 3000.0) / kSampleRateHz;  // in turns
+  const double cosw = sin_turns(w0 + 0.25);
+  const double alpha = sin_turns(w0) * 0.70710678118654752;  // sin(w0) / (2Q), Q = 1/sqrt(2)
+  const double a0 = 1.0 + alpha;
+  b0_ = static_cast<float>((1.0 + cosw) / 2.0 / a0);
+  b1_ = static_cast<float>(-(1.0 + cosw) / a0);
+  b2_ = b0_;
+  a1_ = static_cast<float>(-2.0 * cosw / a0);
+  a2_ = static_cast<float>((1.0 - alpha) / a0);
+  x1_ = x2_ = y1_ = y2_ = 0.0f;
+  locked_ = false;
+}
+
+void Sonar::fill_tx(float amplitude, int16_t* out) const {
+  const Band& band = kBands[static_cast<std::size_t>(band_)];
+  const double scale = 32767.0 * amplitude;
+  for (int n = 0; n < kFrame; ++n) {
+    const double v = scale * chirp_at(static_cast<double>(n) / kSampleRateHz, band);
+    out[n] = static_cast<int16_t>(v < 0 ? v - 0.5 : v + 0.5);
+  }
+}
+
+float Sonar::correlate(int lag) const {
+  float sum = 0.0f;
+  const float* x = rx_.data() + lag;
+  for (int m = 0; m < kChirpLen; ++m) sum += x[m] * chirp_[static_cast<std::size_t>(m)];
+  return sum;
+}
+
+void Sonar::process(const int16_t* rx) {
+  int peak = 0;
+  for (int i = 0; i < kFrame; ++i) {
+    const int v = rx[i];
+    const int a = v < 0 ? -v : v;
+    if (a > peak) peak = a;
+    const float x = static_cast<float>(v);
+    const float y = b0_ * x + b1_ * x1_ + b2_ * x2_ - a1_ * y1_ - a2_ * y2_;
+    x2_ = x1_, x1_ = x, y2_ = y1_, y1_ = y;
+    rx_[static_cast<std::size_t>(i)] = y;
+  }
+  rx_peak_ = peak;
+  for (std::size_t i = kFrame; i < rx_.size(); ++i) rx_[i] = rx_[i - kFrame];
+
+  if (locked_) {
+    // Follow the direct path within a few samples of where it was. Neighbouring
+    // carrier peaks can be nearly equal, so only move to a clearly better one:
+    // hopping between them would look like the whole room moving.
+    const float here = std::fabs(correlate(lag_));
+    int best = lag_;
+    float best_abs = here;
+    for (int d = -kTrackWindow; d <= kTrackWindow; ++d) {
+      const int lag = (lag_ + d + kFrame) % kFrame;
+      const float a = std::fabs(correlate(lag));
+      if (a > best_abs) best_abs = a, best = lag;
+    }
+    if (best_abs < 0.3f * direct_) {
+      locked_ = false;  // lost it: search the whole frame below
+    } else {
+      if (best_abs > 1.3f * here) lag_ = best;
+      direct_ = 0.9f * direct_ + 0.1f * std::fabs(correlate(lag_));
+    }
+  }
+  if (!locked_) {
+    float best_abs = -1.0f;
+    for (int lag = 0; lag < kFrame; ++lag) {
+      const float a = std::fabs(correlate(lag));
+      if (a > best_abs) best_abs = a, lag_ = lag;
+    }
+    direct_ = best_abs;
+    locked_ = best_abs > 0.0f;
+  }
+  for (int k = 0; k < kRangeBins; ++k) {
+    cir_[static_cast<std::size_t>(k)] = correlate((lag_ + k) % kFrame);
+  }
+}
+
+MotionDetector::MotionDetector(float alpha, float freeze_above)
+    : alpha_(alpha), freeze_above_(freeze_above) {}
+
+void MotionDetector::reset() {
+  frames_ = 0;
+  baseline_.fill(0.0f);
+  still_energy_ = 0.0;
+  score_ = 0.0f;
+  strongest_bin_ = 0;
+}
+
+void MotionDetector::update(const float* cir) {
+  if (frames_ < kCalibrationFrames) {
+    for (int k = 0; k < kRangeBins; ++k) {
+      baseline_[static_cast<std::size_t>(k)] += cir[k] / kCalibrationFrames;
+    }
+    ++frames_;
+    return;
+  }
+  double energy = 0.0;
+  float most = -1.0f;
+  for (int k = kGateStart; k < kRangeBins; ++k) {
+    const float r = cir[k] - baseline_[static_cast<std::size_t>(k)];
+    energy += static_cast<double>(r) * r;
+    if (r * r > most) most = r * r, strongest_bin_ = k;
+  }
+  if (frames_ < 2 * kCalibrationFrames) {
+    still_energy_ += energy / kCalibrationFrames;
+    ++frames_;
+    if (frames_ == 2 * kCalibrationFrames && still_energy_ <= 0.0) still_energy_ = 1e-9;
+    return;
+  }
+  score_ = static_cast<float>(energy / still_energy_);
+  if (score_ < freeze_above_) {
+    for (int k = 0; k < kRangeBins; ++k) {
+      float& b = baseline_[static_cast<std::size_t>(k)];
+      b += alpha_ * (cir[k] - b);
+    }
+  }
+}
+
+}  // namespace sonar

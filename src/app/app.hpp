@@ -1,6 +1,7 @@
 // Hello-world app: title, uptime, battery, and a line of typed text.
 // Typing "ir" + Enter opens a Samsung TV remote screen (IR on G44);
-// "mic" + Enter opens a live microphone energy spectrum.
+// "mic" + Enter opens a live microphone energy spectrum; "sonar" + Enter
+// opens an acoustic sonar scope (echoes against distance, and movement).
 // Portable: runs unchanged on the device and in the host simulator.
 #pragma once
 
@@ -11,6 +12,7 @@
 #include <string>
 
 #include "hal/hal.hpp"
+#include "sonar.hpp"
 #include "spectrum.hpp"
 
 class App {
@@ -27,8 +29,12 @@ class App {
   // Spectrum bars fall at most this many dB per frame (they rise at once).
   static constexpr float kBarFallDb = 1.5f;
 
+  // Sonar: frames ignored after starting while the mic warms up, and defaults.
+  static constexpr int kSonarWarmupFrames = 20;
+  static constexpr int kSonarDefaultVolume = 30;  // % of full scale
+
   App(hal::Clock& clock, hal::Keyboard& keyboard, hal::Power& power, hal::IrTransmitter& ir,
-      hal::Microphone& mic);
+      hal::Microphone& mic, hal::AudioDuplex& duplex);
 
   // Drain input and advance state. Call once per frame.
   void update();
@@ -49,6 +55,11 @@ class App {
   int ir_sends() const { return ir_sends_; }
   bool mic_mode() const { return mic_mode_; }
   const spectrum::Analyzer& analyzer() const { return analyzer_; }
+  bool sonar_mode() const { return sonar_mode_; }
+  const sonar::Sonar& sonar() const { return sonar_; }
+  const sonar::MotionDetector& sonar_motion() const { return sonar_motion_; }
+  int sonar_volume() const { return sonar_volume_; }
+  int sonar_gain() const { return sonar_gain_; }
 
  private:
   void on_key(const hal::KeyEvent& ev);
@@ -57,12 +68,17 @@ class App {
   void open_mic();
   void update_mic();
   void render_mic(lgfx::LGFX_Sprite& canvas) const;
+  void open_sonar();
+  void on_sonar_key(char base);
+  void update_sonar();
+  void render_sonar(lgfx::LGFX_Sprite& canvas) const;
 
   hal::Clock& clock_;
   hal::Keyboard& keyboard_;
   hal::Power& power_;
   hal::IrTransmitter& ir_;
   hal::Microphone& mic_;
+  hal::AudioDuplex& duplex_;
   std::string typed_;
   bool shift_held_ = false;
   std::string build_version_;
@@ -78,4 +94,15 @@ class App {
   bool mic_ok_ = true;
   spectrum::Analyzer analyzer_;
   std::array<float, spectrum::kBands> bars_db_{};  // displayed, with fall-off
+
+  bool sonar_mode_ = false;
+  bool sonar_ok_ = true;
+  bool sonar_tx_dirty_ = true;
+  int sonar_warmup_ = 0;
+  int sonar_volume_ = kSonarDefaultVolume;
+  int sonar_gain_ = 0;  // mic preamp, 3 dB steps
+  sonar::Sonar sonar_;
+  sonar::MotionDetector sonar_motion_{0.05f};
+  std::array<int16_t, sonar::kFrame> sonar_tx_{};
+  std::array<int16_t, sonar::kFrame> sonar_rx_{};
 };

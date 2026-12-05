@@ -8,6 +8,7 @@
 
 #include "app/app.hpp"
 #include "app/keymap.hpp"
+#include "fake_duplex.hpp"
 #include "png.hpp"
 #include "sim_hal.hpp"
 
@@ -22,7 +23,8 @@ struct Sim {
   FakePower power;
   FakeIr ir;
   FakeMic mic{clock};
-  App app{clock, keyboard, power, ir, mic};
+  FakeDuplex duplex;
+  App app{clock, keyboard, power, ir, mic, duplex};
   M5Canvas canvas;
 
   Sim() {
@@ -192,6 +194,10 @@ int run_scenario(const std::string& script_path, const RunOptions& opts) {
       int amplitude = 0;
       if (!(ss >> hz >> amplitude)) return error("tone needs a frequency and an amplitude");
       sim.mic.add_tone(hz, amplitude);
+    } else if (cmd == "person") {
+      int mm = 0;
+      if (!(ss >> mm)) return error("person needs a distance in mm (0 removes them)");
+      sim.duplex.set_person_mm(mm);
     } else if (cmd == "silence") {
       sim.mic.silence();
     } else if (cmd == "snapshot") {

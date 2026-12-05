@@ -2,6 +2,7 @@
 #include "app/keymap.hpp"
 #include "check.hpp"
 #include "drivers/samsung_ir.hpp"
+#include "sim/fake_duplex.hpp"
 #include "sim/sim_hal.hpp"
 
 namespace {
@@ -12,7 +13,8 @@ struct Fixture {
   sim::FakePower power;
   sim::FakeIr ir;
   sim::FakeMic mic{clock};
-  App app{clock, keyboard, power, ir, mic};
+  sim::FakeDuplex duplex;
+  App app{clock, keyboard, power, ir, mic, duplex};
 
   void press(char code, bool down) {
     uint8_t row, col;
@@ -185,4 +187,29 @@ TEST(spectrum_follows_the_mic) {
     f.app.update();
   }
   CHECK_EQ(f.app.analyzer().peak_hz(), 0u);
+}
+
+TEST(sonar_opens_measures_and_closes) {
+  Fixture f;
+  type(f, "sonar");
+  f.tap(keymap::kEnter);
+  f.app.update();
+  CHECK(f.app.sonar_mode());
+  CHECK(f.duplex.running);
+  for (int i = 0; i < App::kSonarWarmupFrames + 25; ++i) f.app.update();
+  CHECK(f.app.sonar().locked());
+  CHECK(f.app.sonar_motion().calibrated());
+
+  f.tap('=');
+  f.tap(']');
+  f.tap(']');
+  f.app.update();
+  CHECK_EQ(f.app.sonar_volume(), App::kSonarDefaultVolume + 10);
+  CHECK_EQ(f.duplex.gain_step, 2);
+  CHECK(!f.app.sonar_motion().calibrated());  // settings changed: relearn the room
+
+  f.tap(keymap::kBackspace);
+  f.app.update();
+  CHECK(!f.app.sonar_mode());
+  CHECK(!f.duplex.running);
 }

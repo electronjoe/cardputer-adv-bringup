@@ -86,5 +86,6 @@ The first self-test on hardware should scan this bus and confirm all three addre
 - [x] Display offset and rotation: the hello app's 1-pixel orange border shows on all four edges. **hw 2026-12-05.**
 - [x] IR LED on G44 is active-high and a Samsung TV (cruise cabin, remote AA59-00817A) responds to the `src/drivers/samsung_ir.hpp` codes. **hw 2026-12-05.** Where the LED sits on the case is still unknown (a phone camera shows it flashing).
 - [x] Microphone (ES8311 through M5Unified `M5.Mic`, 16 kHz): the `mic` spectrum screen responds to sound, and levels fit its -90 to -10 dBFS range at M5Unified's default gain. **hw 2026-12-05.**
+- [ ] Full-duplex audio (`sonar`): one I2S port at 48 kHz, BCLK G41, WS G43, DOUT G42, DIN G46, with the ES8311 set up for both directions (firmware `EspDuplex`). To confirm: the sonar locks (steady `lag`), whether the speaker plays 16-19.5 kHz or only 11-16 kHz well, that `in` stays well below 95% (no clipping), which I2S slot carries the mic, and that a hand moving at 0.5-1 m lights the orange motion trace.
 - [ ] RGB LED on G21.
 - [ ] Battery reading is plausible at full charge, and whether this unit is 1500 or 1750 mAh.

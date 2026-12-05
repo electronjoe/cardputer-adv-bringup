@@ -1,0 +1,19 @@
+# Sonar scope: "sonar" + Enter. The simulated room has a desk at 0.40 m, a
+# wall past 2.5 m, and a person at 1.5 m who twitches by 4 mm.
+battery 100
+wait 200
+type sonar
+key enter
+snapshot sonar_starting
+wait 800            # warm-up, lock, calibration
+snapshot sonar_still
+person 1504
+wait 32             # two pings later
+snapshot sonar_twitch
+key b               # other chirp band: relearns the room
+key =
+key ]
+wait 800
+snapshot sonar_band_b
+key backspace
+snapshot sonar_back

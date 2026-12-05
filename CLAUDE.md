@@ -36,7 +36,7 @@ Most work should be done and checked in the simulator, which takes seconds. Hard
 ## Layout
 
 ```
-src/hal/hal.hpp       HAL interfaces: Clock, Keyboard, Power, IrTransmitter, Microphone (the only door to hardware)
+src/hal/hal.hpp       HAL interfaces: Clock, Keyboard, Power, IrTransmitter, Microphone, AudioDuplex (the only door to hardware)
 src/app/              portable app + keymap (compiled into both host and firmware builds)
 src/drivers/          pure hardware logic with no I/O (e.g. TCA8418 event decoding), host-tested
 src/sim/              host HAL fakes, PNG writer/reader, scenario runner, cardputer-sim CLI
@@ -72,6 +72,7 @@ battery 87          # set fake battery %
 build 65bd27c-dirty 1a2b3c4d   # firmware version + image hash (top-right)
 tone 1000 8000      # add a sine tone to the fake mic (Hz, amplitude 0-32767)
 silence             # remove all tones
+person 1500         # sonar room: move the "person" to 1500 mm (0 removes them)
 wait 1000           # advance virtual time (16 ms frames)
 type Hello ADV!     # type text (shift handled automatically)
 key backspace       # one key: a character, or space/enter/backspace/tab

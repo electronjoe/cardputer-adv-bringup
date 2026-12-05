@@ -10,6 +10,7 @@ cc_library(
         "scenario.cpp",
     ],
     hdrs = [
+        "fake_duplex.hpp",
         "png.hpp",
         "scenario.hpp",
         "sim_hal.hpp",

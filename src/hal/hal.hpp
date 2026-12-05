@@ -69,4 +69,25 @@ class Microphone {
   virtual std::size_t read(int16_t* out, std::size_t max) = 0;
 };
 
+// Speaker out and mic in together, on one shared clock, at
+// kDuplexSampleRateHz. Because the clock is shared, a sound played and its
+// echo recorded stay the same whole number of samples apart from frame to
+// frame. That offset (DMA and codec latency) is fixed but not known.
+constexpr uint32_t kDuplexSampleRateHz = 48000;
+
+class AudioDuplex {
+ public:
+  virtual ~AudioDuplex() = default;
+  // Start or stop both directions. start() returns false if the codec or
+  // I2S can't start. Uses the same codec as Microphone: don't run both.
+  virtual bool start() = 0;
+  virtual void stop() = 0;
+  // Queue `count` samples to play and return the next `count` recorded ones.
+  // Blocks until they are recorded (count / 48 ms). Call it steadily: about
+  // 80 ms of buffering covers the time spent between calls.
+  virtual bool exchange(const int16_t* tx, int16_t* rx, std::size_t count) = 0;
+  // Mic preamp gain, 0..10 in 3 dB steps (0 = 0 dB).
+  virtual void set_mic_gain(int step) = 0;
+};
+
 }  // namespace hal
