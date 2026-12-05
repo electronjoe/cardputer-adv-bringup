@@ -97,14 +97,20 @@ class Sonar {
 };
 
 // Change detection on the CIR. It first calibrates on still frames: a
-// baseline (the mean CIR), then the residual energy of a still room. After
-// that, score() is the residual energy (CIR minus baseline, beyond kGateStart)
-// divided by the still-room energy, so about 1 means "nothing changed".
+// baseline (the mean CIR), then how much each bin wobbles in a still room.
+// After that, the gate (kGateStart onwards) is scored in windows of
+// kWindowBins (~6 cm): each window's residual energy (CIR minus baseline)
+// over its still-room energy. The worst window is divided by its typical
+// still-room value (a third calibration phase), so score() is about 1 when
+// nothing moves. (One sum over the whole gate would dilute a hand, which
+// changes a few dozen of its ~630 bins, into the noise of the rest.)
 // The baseline keeps adapting by `alpha` each frame while the score stays
 // under `freeze_above`, so very slow drift is absorbed.
 class MotionDetector {
  public:
-  static constexpr int kCalibrationFrames = 10;  // each half: baseline, then noise
+  // Each calibration phase (baseline, bin noise, still score) is this long.
+  static constexpr int kCalibrationFrames = 10;
+  static constexpr int kWindowBins = 16;
 
   explicit MotionDetector(float alpha = 0.05f, float freeze_above = 1e30f);
 
@@ -112,19 +118,23 @@ class MotionDetector {
   void set_freeze_above(float score) { freeze_above_ = score; }
   void update(const float* cir);
 
-  bool calibrated() const { return frames_ >= 2 * kCalibrationFrames; }
+  bool calibrated() const { return frames_ >= 3 * kCalibrationFrames; }
   float score() const { return score_; }
   // The bin whose residual changed most in the last frame, and its distance.
   int strongest_bin() const { return strongest_bin_; }
   float strongest_m() const { return bin_to_m(static_cast<float>(strongest_bin_)); }
   const float* baseline() const { return baseline_.data(); }
+  // Mean squared residual of each bin in the still room (from calibration):
+  // how much that bin wobbles on its own, without any movement.
+  const float* noise() const { return noise_.data(); }
 
  private:
   float alpha_;
   float freeze_above_;
   int frames_ = 0;
   std::array<float, kRangeBins> baseline_{};
-  double still_energy_ = 0.0;
+  std::array<float, kRangeBins> noise_{};
+  double still_score_ = 0.0;
   float score_ = 0.0f;
   int strongest_bin_ = 0;
 };

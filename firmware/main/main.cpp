@@ -3,6 +3,7 @@
 #include <M5Unified.h>
 
 #include <atomic>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <vector>
@@ -207,9 +208,18 @@ class M5Microphone : public hal::Microphone {
 // up here for both directions. Pins and the codec address are from
 // resources/HARDWARE.md; the register values are M5Unified's speaker and mic
 // settings for this board, merged.
+//
+// A task on core 1 streams both directions without a break: it writes the
+// playback loop and reads the mic in 5 ms chunks, and hands each finished
+// frame over to the app. The app (drawing, logging, USB) runs on core 0 and
+// can't stall the audio, so playback and recording never drift apart.
 class EspDuplex : public hal::AudioDuplex {
  public:
+  static constexpr std::size_t kFrameLen = sonar::kFrame;
+  static constexpr std::size_t kMaxLoop = 4 * kFrameLen;
+
   bool start() override {
+    stop();
     M5.Speaker.end();
     M5.Mic.end();
     i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
@@ -254,11 +264,28 @@ class EspDuplex : public hal::AudioDuplex {
       vTaskDelay(pdMS_TO_TICKS(30));
       ok &= write(0x0D, 0x01);
     }
-    channel_ = -1;
-    return ok;
+    slot_energy_[0] = slot_energy_[1] = 0;
+    if (!ok) return false;
+    loop_.assign(kFrameLen, 0);
+    pending_.clear();
+    work_.assign(kFrameLen, 0);
+    ready_.assign(kFrameLen, 0);
+    fresh_ = false;
+    frames_ = 0;
+    running_ = true;
+    done_ = false;
+    if (xTaskCreatePinnedToCore(&EspDuplex::task, "duplex", 4096, this, 20, nullptr, 1) != pdPASS) {
+      running_ = false;
+      return false;
+    }
+    return true;
   }
 
   void stop() override {
+    if (running_) {
+      running_ = false;
+      while (!done_) vTaskDelay(1);  // the task finishes its chunk and exits
+    }
     if (tx_) {
       i2s_channel_disable(tx_);
       i2s_del_channel(tx_);
@@ -273,27 +300,26 @@ class EspDuplex : public hal::AudioDuplex {
     write(0x00, 0x00);
   }
 
-  bool exchange(const int16_t* tx, int16_t* rx, std::size_t count) override {
-    if (!tx_ || !rx_) return false;
-    for (std::size_t off = 0; off < count; off += kChunk) {
-      const std::size_t n = count - off < kChunk ? count - off : kChunk;
-      for (std::size_t i = 0; i < n; ++i) tx_buf_[2 * i] = tx_buf_[2 * i + 1] = tx[off + i];
-      std::size_t done = 0;
-      if (i2s_channel_write(tx_, tx_buf_, n * 4, &done, 1000) != ESP_OK) return false;
-      if (i2s_channel_read(rx_, rx_buf_, n * 4, &done, 1000) != ESP_OK) return false;
-      if (channel_ < 0) {  // which slot carries the mic: decided once, by energy
-        long left = 0, right = 0;
-        for (std::size_t i = 0; i < n; ++i) {
-          left += std::abs(rx_buf_[2 * i]);
-          right += std::abs(rx_buf_[2 * i + 1]);
-        }
-        if (left + right > 0) channel_ = right > left ? 1 : 0;
-      }
-      const int ch = channel_ < 0 ? 0 : channel_;
-      for (std::size_t i = 0; i < n; ++i) rx[off + i] = rx_buf_[2 * i + ch];
-    }
+  bool set_tx_loop(const int16_t* samples, std::size_t count) override {
+    if (count == 0 || count % kFrameLen != 0 || count > kMaxLoop) return false;
+    taskENTER_CRITICAL(&lock_);
+    pending_.assign(samples, samples + count);  // the task swaps it in at a frame start
+    taskEXIT_CRITICAL(&lock_);
     return true;
   }
+
+  bool read_frame(int16_t* rx, std::size_t count) override {
+    if (count != kFrameLen) return false;
+    taskENTER_CRITICAL(&lock_);
+    const bool fresh = fresh_;
+    if (fresh) std::memcpy(rx, ready_.data(), count * sizeof(int16_t));
+    fresh_ = false;
+    taskEXIT_CRITICAL(&lock_);
+    return fresh;
+  }
+
+  // Frames recorded since start (diagnostics).
+  uint32_t frames() const { return frames_; }
 
   void set_mic_gain(int step) override {
     gain_step_ = step;
@@ -308,12 +334,66 @@ class EspDuplex : public hal::AudioDuplex {
     return M5.In_I2C.writeRegister8(kEs8311, reg, value, kI2cHz);
   }
 
+  static void task(void* arg) {
+    static_cast<EspDuplex*>(arg)->run();
+    vTaskDelete(nullptr);
+  }
+
+  void run() {
+    std::size_t loop_pos = 0, work_pos = 0;
+    while (running_) {
+      if (loop_pos == 0) {  // a frame boundary: take a new loop if one is waiting
+        taskENTER_CRITICAL(&lock_);
+        if (!pending_.empty()) loop_.swap(pending_), pending_.clear();
+        taskEXIT_CRITICAL(&lock_);
+      }
+      for (std::size_t i = 0; i < kChunk; ++i) {
+        tx_buf_[2 * i] = tx_buf_[2 * i + 1] = loop_[loop_pos + i];
+      }
+      std::size_t done = 0;
+      if (i2s_channel_write(tx_, tx_buf_, sizeof tx_buf_, &done, 100) != ESP_OK ||
+          i2s_channel_read(rx_, rx_buf_, sizeof rx_buf_, &done, 100) != ESP_OK) {
+        continue;  // a timeout: try again (stop() may be waiting)
+      }
+      loop_pos = (loop_pos + kChunk) % loop_.size();
+      // Which slot carries the mic: the one with more sample-to-sample change
+      // (ignores DC). On this board both slots carry it.
+      for (std::size_t i = 1; i < kChunk; ++i) {
+        slot_energy_[0] += std::abs(rx_buf_[2 * i] - rx_buf_[2 * i - 2]);
+        slot_energy_[1] += std::abs(rx_buf_[2 * i + 1] - rx_buf_[2 * i - 1]);
+      }
+      const int ch = slot_energy_[1] > slot_energy_[0] ? 1 : 0;
+      for (std::size_t i = 0; i < kChunk; ++i) work_[work_pos + i] = rx_buf_[2 * i + ch];
+      work_pos += kChunk;
+      if (work_pos == kFrameLen) {
+        taskENTER_CRITICAL(&lock_);
+        ready_.swap(work_);
+        fresh_ = true;
+        taskEXIT_CRITICAL(&lock_);
+        work_pos = 0;
+        ++frames_;
+      }
+    }
+    done_ = true;
+  }
+
+  static_assert(sonar::kFrame % 240 == 0, "frames are whole chunks");
+
   i2s_chan_handle_t tx_ = nullptr;
   i2s_chan_handle_t rx_ = nullptr;
   int16_t tx_buf_[kChunk * 2] = {};
   int16_t rx_buf_[kChunk * 2] = {};
-  int channel_ = -1;
   int gain_step_ = 0;
+  portMUX_TYPE lock_ = portMUX_INITIALIZER_UNLOCKED;
+  std::vector<int16_t> loop_, pending_, work_, ready_;
+  bool fresh_ = false;
+  std::atomic<bool> running_{false};
+  std::atomic<bool> done_{true};
+  std::atomic<uint32_t> frames_{0};
+
+ public:
+  // Accumulated sample-to-sample change per I2S slot (left, right) since start.
+  long long slot_energy_[2] = {0, 0};
 };
 
 }  // namespace
@@ -353,11 +433,39 @@ extern "C" void app_main() {
     return;
   }
 
+  int64_t last_log_us = 0;
+  int64_t worst_frame_us = 0;
   for (;;) {
+    const int64_t t0 = esp_timer_get_time();
     M5.update();
     app.update();
     app.render(canvas);
     canvas.pushSprite(0, 0);
+    if (app.sonar_mode()) {
+      const int64_t t1 = esp_timer_get_time();
+      if (t1 - t0 > worst_frame_us) worst_frame_us = t1 - t0;
+      if (t1 - last_log_us > 1000000) {
+        const auto& s = app.sonar();
+        ESP_LOGI("sonar",
+                 "locked=%d lag=%d in_peak=%d direct=%.1f score=%.2f worst_loop=%lldms "
+                 "frames=%lu slotL=%lld slotR=%lld vol=%d gain=%d band=%d",
+                 s.locked(), s.lag(), s.rx_peak(), static_cast<double>(s.cir()[0]),
+                 static_cast<double>(app.sonar_motion().score()), worst_frame_us / 1000,
+                 static_cast<unsigned long>(duplex.frames()), duplex.slot_energy_[0],
+                 duplex.slot_energy_[1], app.sonar_volume(), app.sonar_gain(), s.band());
+        last_log_us = t1;
+        worst_frame_us = 0;
+      }
+      if (app.take_sonar_dump()) {
+        // One frame as hex int16, 24 per line, between markers.
+        printf("SONAR_DUMP_BEGIN lag=%d\n", app.sonar().lag());
+        const int16_t* rx = app.sonar_rx();
+        for (int i = 0; i < sonar::kFrame; ++i) {
+          printf("%d%c", rx[i], (i % 24 == 23) ? '\n' : ' ');
+        }
+        printf("SONAR_DUMP_END\n");
+      }
+    }
     vTaskDelay(pdMS_TO_TICKS(16));
   }
 }

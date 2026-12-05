@@ -31,7 +31,11 @@ class App {
 
   // Sonar: frames ignored after starting while the mic warms up, and defaults.
   static constexpr int kSonarWarmupFrames = 20;
-  static constexpr int kSonarDefaultVolume = 30;  // % of full scale
+  // Defaults from the first hardware run: the speaker is ~12 dB stronger in
+  // 11-16 kHz, and 50% volume with +24 dB mic gain reads ~30% input.
+  static constexpr int kSonarDefaultVolume = 50;  // % of full scale
+  static constexpr int kSonarDefaultGain = 8;     // 3 dB steps
+  static constexpr int kSonarDefaultBand = 1;     // sonar::kBands index
 
   App(hal::Clock& clock, hal::Keyboard& keyboard, hal::Power& power, hal::IrTransmitter& ir,
       hal::Microphone& mic, hal::AudioDuplex& duplex);
@@ -60,6 +64,15 @@ class App {
   const sonar::MotionDetector& sonar_motion() const { return sonar_motion_; }
   int sonar_volume() const { return sonar_volume_; }
   int sonar_gain() const { return sonar_gain_; }
+  // The last received sonar frame (sonar::kFrame samples).
+  const int16_t* sonar_rx() const { return sonar_rx_.data(); }
+  // True once after "d" is pressed on the sonar screen: the firmware then
+  // prints sonar_rx() over USB for offline analysis.
+  bool take_sonar_dump() {
+    const bool d = sonar_dump_;
+    sonar_dump_ = false;
+    return d;
+  }
 
  private:
   void on_key(const hal::KeyEvent& ev);
@@ -100,7 +113,8 @@ class App {
   bool sonar_tx_dirty_ = true;
   int sonar_warmup_ = 0;
   int sonar_volume_ = kSonarDefaultVolume;
-  int sonar_gain_ = 0;  // mic preamp, 3 dB steps
+  int sonar_gain_ = kSonarDefaultGain;
+  bool sonar_dump_ = false;
   sonar::Sonar sonar_;
   sonar::MotionDetector sonar_motion_{0.05f};
   std::array<int16_t, sonar::kFrame> sonar_tx_{};

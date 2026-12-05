@@ -4,7 +4,9 @@
 // scenario script can change. Delays are fractional (windowed-sinc
 // interpolation), so a millimetre of movement shifts an echo's phase the way
 // it does in a real room. There is also a fixed buffer latency, and a little
-// deterministic noise.
+// deterministic noise. Levels follow the first hardware run: the direct path
+// returns ~0.7% of what is played (at 0 dB mic gain), and the noise enters
+// before the mic gain.
 #pragma once
 
 #include <array>
@@ -23,10 +25,10 @@ class FakeDuplex : public hal::AudioDuplex {
   static constexpr int kHistory = 4800;  // two frames of played audio
 
   FakeDuplex() {
-    add_path(0.025, 0.30, false);  // direct: 2.5 cm, one way
-    add_path(0.40, 0.05);          // desk edge
-    add_path(2.60, 0.03);          // wall, just past the range shown
-    add_path(1.50, 0.02);          // the person (set_person_mm moves them)
+    add_path(0.025, 0.0066, false);  // direct: 2.5 cm, one way
+    add_path(0.40, 0.0010);          // desk edge
+    add_path(2.60, 0.0006);          // wall, just past the range shown
+    add_path(1.50, kPersonGain);     // the person (set_person_mm moves them)
   }
 
   bool start() override {
@@ -36,10 +38,18 @@ class FakeDuplex : public hal::AudioDuplex {
   void stop() override { running = false; }
   void set_mic_gain(int step) override { gain_step = step; }
 
-  bool exchange(const int16_t* tx, int16_t* rx, std::size_t count) override {
+  bool set_tx_loop(const int16_t* samples, std::size_t count) override {
+    loop_.assign(samples, samples + count);
+    loop_pos_ = 0;
+    return true;
+  }
+
+  // Each call is one frame of time: the simulated codec has just finished it.
+  bool read_frame(int16_t* rx, std::size_t count) override {
     if (!running) return false;
     for (std::size_t i = 0; i < count; ++i) {
-      history_[pos_ % kHistory] = tx[i];
+      history_[pos_ % kHistory] = loop_.empty() ? int16_t{0} : loop_[loop_pos_];
+      if (!loop_.empty()) loop_pos_ = (loop_pos_ + 1) % loop_.size();
       double v = 0.0;
       for (const Path& p : paths_) {
         if (p.gain == 0.0) continue;
@@ -51,9 +61,9 @@ class FakeDuplex : public hal::AudioDuplex {
                history_[static_cast<std::size_t>(src % kHistory)];
         }
       }
+      v += noise();
       // Mic gain in 3 dB steps (x sqrt(2) per step, near enough).
       for (int s = 0; s < gain_step; ++s) v *= 1.4125375446227544;
-      v += noise();
       if (v > 32767.0) v = 32767.0;
       if (v < -32768.0) v = -32768.0;
       rx[i] = static_cast<int16_t>(v < 0 ? v - 0.5 : v + 0.5);
@@ -69,7 +79,7 @@ class FakeDuplex : public hal::AudioDuplex {
       paths_[kPerson].gain = 0.0;
       return;
     }
-    set_path(paths_[kPerson], mm / 1000.0, 0.02, true);
+    set_path(paths_[kPerson], mm / 1000.0, kPersonGain, true);
   }
 
   // The recording falls `samples` behind the playback, as when a real device
@@ -79,10 +89,11 @@ class FakeDuplex : public hal::AudioDuplex {
   bool running = false;
   bool ok = true;
   int gain_step = 0;
-  int noise_lsb = 3;
+  double noise_lsb = 0.2;  // before the mic gain
 
  private:
   static constexpr std::size_t kPerson = 3;
+  static constexpr double kPersonGain = 0.0004;
 
   struct Path {
     double gain = 0.0;
@@ -120,6 +131,8 @@ class FakeDuplex : public hal::AudioDuplex {
   std::array<int16_t, kHistory> history_{};
   long pos_ = 0;
   long slip_ = 0;
+  std::vector<int16_t> loop_;
+  std::size_t loop_pos_ = 0;
   uint32_t seed_ = 1;
 };
 

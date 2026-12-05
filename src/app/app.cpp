@@ -11,6 +11,7 @@ App::App(hal::Clock& clock, hal::Keyboard& keyboard, hal::Power& power, hal::IrT
          hal::Microphone& mic, hal::AudioDuplex& duplex)
     : clock_(clock), keyboard_(keyboard), power_(power), ir_(ir), mic_(mic), duplex_(duplex) {
   bars_db_.fill(spectrum::kFloorDb);
+  sonar_.set_band(kSonarDefaultBand);
 }
 
 namespace {
@@ -335,6 +336,9 @@ void App::on_sonar_key(char base) {
       sonar_.set_band((sonar_.band() + 1) % static_cast<int>(sonar::kBands.size()));
       sonar_tx_dirty_ = true;
       break;
+    case 'd':
+      sonar_dump_ = true;
+      return;
     default:
       return;
   }
@@ -345,12 +349,10 @@ void App::update_sonar() {
   if (!sonar_ok_) return;
   if (sonar_tx_dirty_) {
     sonar_.fill_tx(static_cast<float>(sonar_volume_) / 100.0f, sonar_tx_.data());
+    sonar_ok_ = duplex_.set_tx_loop(sonar_tx_.data(), sonar_tx_.size());
     sonar_tx_dirty_ = false;
   }
-  if (!duplex_.exchange(sonar_tx_.data(), sonar_rx_.data(), sonar_tx_.size())) {
-    sonar_ok_ = false;
-    return;
-  }
+  if (!duplex_.read_frame(sonar_rx_.data(), sonar_rx_.size())) return;
   if (sonar_warmup_ > 0) {
     --sonar_warmup_;
     return;
@@ -397,6 +399,7 @@ void App::render_sonar(lgfx::LGFX_Sprite& c) const {
   } else {
     const float* cir = sonar_.cir();
     const float* base = sonar_motion_.baseline();
+    const float* noise = sonar_motion_.noise();
     const bool motion = sonar_motion_.calibrated();
     const float direct = std::fabs(cir[0]) > 0.0f ? std::fabs(cir[0]) : 1.0f;
     auto height = [&](float amplitude) {
@@ -412,7 +415,12 @@ void App::render_sonar(lgfx::LGFX_Sprite& c) const {
       float echo = 0.0f, moved = 0.0f;
       for (int k = k0; k < k1; ++k) {
         echo = std::fmax(echo, std::fabs(cir[k]));
-        if (motion && k >= sonar::kGateStart) moved = std::fmax(moved, std::fabs(cir[k] - base[k]));
+        // Orange only where the change clearly beats that bin's own wobble
+        // (3x its still-room RMS), so noise doesn't light up everywhere.
+        const float r = cir[k] - base[k];
+        if (motion && k >= sonar::kGateStart && r * r > 9.0f * noise[k]) {
+          moved = std::fmax(moved, std::fabs(r));
+        }
       }
       const int he = height(echo);
       if (he > 0) c.drawFastVLine(kPlotLeft + x, kPlotBottom - he, he, kEcho);

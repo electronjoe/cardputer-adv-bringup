@@ -125,8 +125,18 @@ void Sonar::process(const int16_t* rx) {
     }
   }
   if (!locked_) {
+    // The direct path is the loudest arrival, so its chirp contains the
+    // loudest filtered sample: only lags up to one chirp before it can match.
+    // (A fifth of the work of trying every lag, so a frame stays under 50 ms.)
+    int loudest = 0;
+    for (int i = 1; i < kFrame; ++i) {
+      if (std::fabs(rx_[static_cast<std::size_t>(i)]) >
+          std::fabs(rx_[static_cast<std::size_t>(loudest)]))
+        loudest = i;
+    }
     float best_abs = -1.0f;
-    for (int lag = 0; lag < kFrame; ++lag) {
+    for (int d = -kChirpLen - kTrackWindow; d <= kTrackWindow; ++d) {
+      const int lag = (loudest + d + 2 * kFrame) % kFrame;
       const float a = std::fabs(correlate(lag));
       if (a > best_abs) best_abs = a, lag_ = lag;
     }
@@ -144,7 +154,8 @@ MotionDetector::MotionDetector(float alpha, float freeze_above)
 void MotionDetector::reset() {
   frames_ = 0;
   baseline_.fill(0.0f);
-  still_energy_ = 0.0;
+  noise_.fill(0.0f);
+  still_score_ = 0.0;
   score_ = 0.0f;
   strongest_bin_ = 0;
 }
@@ -157,20 +168,37 @@ void MotionDetector::update(const float* cir) {
     ++frames_;
     return;
   }
-  double energy = 0.0;
-  float most = -1.0f;
-  for (int k = kGateStart; k < kRangeBins; ++k) {
-    const float r = cir[k] - baseline_[static_cast<std::size_t>(k)];
-    energy += static_cast<double>(r) * r;
-    if (r * r > most) most = r * r, strongest_bin_ = k;
-  }
   if (frames_ < 2 * kCalibrationFrames) {
-    still_energy_ += energy / kCalibrationFrames;
+    for (int k = 0; k < kRangeBins; ++k) {
+      const float r = cir[k] - baseline_[static_cast<std::size_t>(k)];
+      noise_[static_cast<std::size_t>(k)] += r * r / kCalibrationFrames;
+    }
     ++frames_;
-    if (frames_ == 2 * kCalibrationFrames && still_energy_ <= 0.0) still_energy_ = 1e-9;
     return;
   }
-  score_ = static_cast<float>(energy / still_energy_);
+  // Score each window; keep the worst, and its loudest bin.
+  float worst = 0.0f;
+  for (int w = kGateStart; w + kWindowBins <= kRangeBins; w += kWindowBins / 2) {
+    double change = 0.0, still = 0.0;
+    float most = -1.0f;
+    int most_bin = w;
+    for (int k = w; k < w + kWindowBins; ++k) {
+      const float r = cir[k] - baseline_[static_cast<std::size_t>(k)];
+      change += static_cast<double>(r) * r;
+      still += noise_[static_cast<std::size_t>(k)];
+      if (r * r > most) most = r * r, most_bin = k;
+    }
+    const float s = static_cast<float>(change / (still > 1e-12 ? still : 1e-12));
+    if (s > worst) worst = s, strongest_bin_ = most_bin;
+  }
+  if (frames_ < 3 * kCalibrationFrames) {
+    still_score_ += static_cast<double>(worst) / kCalibrationFrames;
+    ++frames_;
+    if (frames_ == 3 * kCalibrationFrames && still_score_ < 1e-12) still_score_ = 1e-12;
+    score_ = 0.0f;
+    return;
+  }
+  score_ = static_cast<float>(worst / still_score_);
   if (score_ < freeze_above_) {
     for (int k = 0; k < kRangeBins; ++k) {
       float& b = baseline_[static_cast<std::size_t>(k)];

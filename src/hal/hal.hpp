@@ -82,10 +82,16 @@ class AudioDuplex {
   // I2S can't start. Uses the same codec as Microphone: don't run both.
   virtual bool start() = 0;
   virtual void stop() = 0;
-  // Queue `count` samples to play and return the next `count` recorded ones.
-  // Blocks until they are recorded (count / 48 ms). Call it steadily: about
-  // 80 ms of buffering covers the time spent between calls.
-  virtual bool exchange(const int16_t* tx, int16_t* rx, std::size_t count) = 0;
+  // Play `count` samples over and over, back to back, starting from the next
+  // frame boundary. `count` is a whole number of frames (see read_frame).
+  // Returns false if `count` is too long for the transmitter.
+  virtual bool set_tx_loop(const int16_t* samples, std::size_t count) = 0;
+  // Copy the newest complete recorded frame (`count` samples, the same frame
+  // length the app always uses). Never blocks: returns false when no new
+  // frame has finished since the last call. Frames start at fixed points in
+  // the stream, so a frame read late is still in step with the playback;
+  // frames the app is too slow to read are simply skipped.
+  virtual bool read_frame(int16_t* rx, std::size_t count) = 0;
   // Mic preamp gain, 0..10 in 3 dB steps (0 = 0 dB).
   virtual void set_mic_gain(int step) = 0;
 };

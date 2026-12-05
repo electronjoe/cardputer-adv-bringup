@@ -196,7 +196,9 @@ TEST(sonar_opens_measures_and_closes) {
   f.app.update();
   CHECK(f.app.sonar_mode());
   CHECK(f.duplex.running);
-  for (int i = 0; i < App::kSonarWarmupFrames + 25; ++i) f.app.update();
+  for (int i = 0; i < App::kSonarWarmupFrames + 3 * sonar::MotionDetector::kCalibrationFrames + 2;
+       ++i)
+    f.app.update();
   CHECK(f.app.sonar().locked());
   CHECK(f.app.sonar_motion().calibrated());
 
@@ -205,7 +207,7 @@ TEST(sonar_opens_measures_and_closes) {
   f.tap(']');
   f.app.update();
   CHECK_EQ(f.app.sonar_volume(), App::kSonarDefaultVolume + 10);
-  CHECK_EQ(f.duplex.gain_step, 2);
+  CHECK_EQ(f.duplex.gain_step, App::kSonarDefaultGain + 2);
   CHECK(!f.app.sonar_motion().calibrated());  // settings changed: relearn the room
 
   f.tap(keymap::kBackspace);
