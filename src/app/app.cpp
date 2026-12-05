@@ -1,5 +1,6 @@
 #include "app.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <utility>
@@ -55,6 +56,7 @@ void App::update() {
   while (keyboard_.poll(ev)) on_key(ev);
   if (mic_mode_) update_mic();
   if (sonar_mode_) update_sonar();
+  if (alarm_mode_) update_alarm();
 }
 
 void App::on_key(const hal::KeyEvent& ev) {
@@ -73,6 +75,10 @@ void App::on_key(const hal::KeyEvent& ev) {
     on_sonar_key(base);
     return;
   }
+  if (alarm_mode_) {
+    on_alarm_key(base);
+    return;
+  }
   if (mic_mode_) {
     if (base == keymap::kBackspace) {
       mic_.stop();
@@ -88,6 +94,7 @@ void App::on_key(const hal::KeyEvent& ev) {
     if (typed_ == "ir" || typed_ == "IR") ir_mode_ = true;
     if (typed_ == "mic" || typed_ == "MIC") open_mic();
     if (typed_ == "sonar" || typed_ == "SONAR") open_sonar();
+    if (typed_ == "alarm" || typed_ == "ALARM") open_alarm();
     typed_.clear();
   } else if (ch >= ' ' && ch <= '~') {
     if (typed_.size() >= kMaxTyped) typed_.erase(0, 1);
@@ -126,6 +133,10 @@ void App::render(lgfx::LGFX_Sprite& c) const {
     render_sonar(c);
     return;
   }
+  if (alarm_mode_) {
+    render_alarm(c);
+    return;
+  }
 
   c.setTextDatum(lgfx::top_left);
   c.setFont(&fonts::FreeSansBold9pt7b);
@@ -162,7 +173,7 @@ void App::render(lgfx::LGFX_Sprite& c) const {
   c.drawString(shown.c_str(), 20, 92);
 
   c.setTextColor(kDim, kBg);
-  c.drawString(shift_held_ ? "SHIFT" : "type ir, mic or sonar + enter", 8, 114);
+  c.drawString(shift_held_ ? "SHIFT" : "ir, mic, sonar or alarm + enter", 8, 114);
 }
 
 void App::render_ir(lgfx::LGFX_Sprite& c) const {
@@ -302,14 +313,58 @@ void App::render_mic(lgfx::LGFX_Sprite& c) const {
   c.drawString("del: back", kWidth - 8, 123);
 }
 
-void App::open_sonar() {
-  sonar_mode_ = true;
+bool App::start_sonar_audio() {
   sonar_warmup_ = kSonarWarmupFrames;
-  sonar_tx_dirty_ = true;
   sonar_.unlock();
-  sonar_motion_.reset();
+  sonar_avg_.reset();
+  sonar_avg_lag_ = -1;
   sonar_ok_ = duplex_.start();
   duplex_.set_mic_gain(sonar_gain_);
+  if (sonar_ok_) play_chirps();
+  return sonar_ok_;
+}
+
+void App::play_chirps() {
+  sonar_.fill_tx(static_cast<float>(sonar_volume_) / 100.0f, sonar_tx_.data());
+  if (!duplex_.set_tx_loop(sonar_tx_.data(), sonar::kFrame)) sonar_ok_ = false;
+  sonar_tx_dirty_ = false;
+}
+
+void App::play_siren() {
+  // 880 Hz then 1320 Hz, 100 ms each: whole cycles in each half, so the
+  // 200 ms loop repeats without a click.
+  constexpr int kHalf = 2 * sonar::kFrame;
+  for (int n = 0; n < 2 * kHalf; ++n) {
+    const double hz = n < kHalf ? 880.0 : 1320.0;
+    const double v = 0.8 * 32767.0 * sonar::sin_turns(hz * n / sonar::kSampleRateHz);
+    sonar_tx_[static_cast<std::size_t>(n)] = static_cast<int16_t>(v < 0 ? v - 0.5 : v + 0.5);
+  }
+  if (!duplex_.set_tx_loop(sonar_tx_.data(), 4 * sonar::kFrame)) sonar_ok_ = false;
+}
+
+void App::play_silence() {
+  std::fill(sonar_tx_.begin(), sonar_tx_.begin() + sonar::kFrame, int16_t{0});
+  if (!duplex_.set_tx_loop(sonar_tx_.data(), sonar::kFrame)) sonar_ok_ = false;
+}
+
+bool App::sonar_ingest() {
+  if (sonar_warmup_ > 0) {
+    --sonar_warmup_;
+    return false;
+  }
+  sonar_.process(sonar_rx_.data());
+  if (sonar_.lag() != sonar_avg_lag_) {  // the lock moved: old CIRs don't line up
+    sonar_avg_.reset();
+    sonar_avg_lag_ = sonar_.lag();
+  }
+  sonar_avg_.add(sonar_.cir());
+  return sonar_avg_.full();
+}
+
+void App::open_sonar() {
+  sonar_mode_ = true;
+  sonar_motion_.reset();
+  start_sonar_audio();
 }
 
 void App::on_sonar_key(char base) {
@@ -335,6 +390,7 @@ void App::on_sonar_key(char base) {
     case 'b':
       sonar_.set_band((sonar_.band() + 1) % static_cast<int>(sonar::kBands.size()));
       sonar_tx_dirty_ = true;
+      sonar_avg_.reset();
       break;
     case 'd':
       sonar_dump_ = true;
@@ -343,22 +399,14 @@ void App::on_sonar_key(char base) {
       return;
   }
   sonar_motion_.reset();  // the echoes changed: learn the room again
+  sonar_avg_.reset();
 }
 
 void App::update_sonar() {
   if (!sonar_ok_) return;
-  if (sonar_tx_dirty_) {
-    sonar_.fill_tx(static_cast<float>(sonar_volume_) / 100.0f, sonar_tx_.data());
-    sonar_ok_ = duplex_.set_tx_loop(sonar_tx_.data(), sonar_tx_.size());
-    sonar_tx_dirty_ = false;
-  }
+  if (sonar_tx_dirty_) play_chirps();
   if (!duplex_.read_frame(sonar_rx_.data(), sonar_rx_.size())) return;
-  if (sonar_warmup_ > 0) {
-    --sonar_warmup_;
-    return;
-  }
-  sonar_.process(sonar_rx_.data());
-  sonar_motion_.update(sonar_.cir());
+  if (sonar_ingest()) sonar_motion_.update(sonar_avg_.mean());
 }
 
 void App::render_sonar(lgfx::LGFX_Sprite& c) const {
@@ -391,13 +439,15 @@ void App::render_sonar(lgfx::LGFX_Sprite& c) const {
     status = "starting...";
   } else if (!sonar_.locked()) {
     status = "no echo lock";
+  } else if (!sonar_avg_.full()) {
+    status = "listening...";
   }
   if (status != nullptr) {
     c.setTextDatum(lgfx::middle_center);
     c.setTextColor(sonar_ok_ ? kDim : kError, kBg);
     c.drawString(status, kWidth / 2, (kPlotTop + kPlotBottom) / 2);
   } else {
-    const float* cir = sonar_.cir();
+    const float* cir = sonar_avg_.mean();
     const float* base = sonar_motion_.baseline();
     const float* noise = sonar_motion_.noise();
     const bool motion = sonar_motion_.calibrated();
@@ -429,6 +479,11 @@ void App::render_sonar(lgfx::LGFX_Sprite& c) const {
     }
   }
   c.drawFastHLine(kPlotLeft, kPlotBottom, kPlotW, kDim);
+  const int near_bin = status == nullptr ? sonar_motion_.nearest_bin(kSonarMarkAbove) : -1;
+  if (near_bin >= 0) {  // a small white arrow over the nearest change
+    const int x = kPlotLeft + near_bin * kPlotW / sonar::kRangeBins;
+    c.fillTriangle(x - 3, kPlotTop - 6, x + 3, kPlotTop - 6, x, kPlotTop - 1, TFT_WHITE);
+  }
 
   c.setFont(&fonts::Font0);
   c.setTextColor(kDim, kBg);
@@ -461,12 +516,182 @@ void App::render_sonar(lgfx::LGFX_Sprite& c) const {
   std::snprintf(line, sizeof line, "in %d%%", in_pct);
   c.setTextColor(in_pct >= 95 ? kError : kDim, kBg);
   c.drawString(line, 100, 115);
-  c.setTextColor(kDim, kBg);
+  c.setTextColor(near_bin >= 0 ? TFT_WHITE : kDim, kBg);
   c.setTextDatum(lgfx::top_right);
-  std::snprintf(line, sizeof line, "lag %d", sonar_.lag());
+  if (near_bin >= 0) {
+    const int cm = static_cast<int>(sonar::bin_to_m(static_cast<float>(near_bin)) * 100.0f + 0.5f);
+    std::snprintf(line, sizeof line, "near %d.%02dm", cm / 100, cm % 100);
+  } else {
+    std::snprintf(line, sizeof line, "lag %d", sonar_.lag());
+  }
   c.drawString(line, kWidth - 8, 115);
+  c.setTextColor(kDim, kBg);
   c.setTextDatum(lgfx::top_left);
   std::snprintf(line, sizeof line, "-= vol %d%%  [] gain %ddB  b band", sonar_volume_,
                 sonar_gain_ * 3);
   c.drawString(line, 8, 125);
+}
+
+float App::alarm_threshold(int sensitivity) {
+  // Each step is ~1.4x: 9 trips on a light touch, 1 needs a big movement.
+  static constexpr float kThresholds[9] = {40.0f, 28.0f, 20.0f, 14.0f, 10.0f,
+                                           7.0f,  5.0f,  3.5f,  2.5f};
+  if (sensitivity < 1) sensitivity = 1;
+  if (sensitivity > 9) sensitivity = 9;
+  return kThresholds[sensitivity - 1];
+}
+
+void App::open_alarm() {
+  alarm_mode_ = true;
+  alarm_count_ = 0;
+  alarm_last_m_ = -1.0f;
+  start_sonar_audio();
+  enter_alarm_calibration();
+}
+
+void App::enter_alarm_calibration() {
+  alarm_state_ = AlarmState::kCalibrating;
+  alarm_hits_ = 0;
+  alarm_motion_.reset();
+  sonar_avg_.reset();
+}
+
+void App::on_alarm_key(char base) {
+  if (base == keymap::kBackspace) {
+    duplex_.stop();
+    alarm_mode_ = false;
+  } else if (base >= '1' && base <= '9') {
+    alarm_sensitivity_ = base - '0';
+  }
+}
+
+void App::update_alarm() {
+  if (!sonar_ok_) return;
+  if (!duplex_.read_frame(sonar_rx_.data(), sonar_rx_.size())) return;
+  const float threshold = alarm_threshold(alarm_sensitivity_);
+  switch (alarm_state_) {
+    case AlarmState::kCalibrating:
+      if (!sonar_ingest()) return;
+      alarm_motion_.set_freeze_above(threshold);
+      alarm_motion_.update(sonar_avg_.mean());
+      if (alarm_motion_.calibrated()) alarm_state_ = AlarmState::kArmed;
+      return;
+    case AlarmState::kArmed: {
+      if (!sonar_ingest()) return;
+      alarm_motion_.set_freeze_above(threshold);
+      alarm_motion_.update(sonar_avg_.mean());
+      alarm_hits_ = alarm_motion_.score() > threshold ? alarm_hits_ + 1 : 0;
+      if (alarm_hits_ < kAlarmTriggerFrames) return;
+      // Where: the nearest clearly-changed window (half the threshold, at
+      // least 2x still), else the strongest change.
+      const float near_above = threshold / 2.0f > 2.0f ? threshold / 2.0f : 2.0f;
+      const int bin = alarm_motion_.nearest_bin(near_above);
+      alarm_last_m_ =
+          sonar::bin_to_m(static_cast<float>(bin >= 0 ? bin : alarm_motion_.strongest_bin()));
+      ++alarm_count_;
+      alarm_state_ = AlarmState::kSiren;
+      alarm_frames_ = 0;
+      play_siren();
+      return;
+    }
+    case AlarmState::kSiren:
+      if (++alarm_frames_ < kAlarmSirenFrames) return;
+      alarm_state_ = AlarmState::kCooldown;
+      alarm_frames_ = 0;
+      play_silence();
+      return;
+    case AlarmState::kCooldown:
+      if (++alarm_frames_ < kAlarmCooldownFrames) return;
+      play_chirps();
+      enter_alarm_calibration();
+      return;
+  }
+}
+
+void App::render_alarm(lgfx::LGFX_Sprite& c) const {
+  constexpr uint16_t kRed = 0xC000;
+  constexpr uint16_t kGreen = 0x07E0;
+  const bool siren = alarm_state_ == AlarmState::kSiren;
+  const bool flash = siren && (alarm_frames_ / 5) % 2 == 0;  // blinks 2x a second
+  const uint16_t bg = flash ? kRed : kBg;
+  if (flash) {
+    c.fillRect(1, 1, kWidth - 2, kHeight - 2, kRed);
+  }
+
+  c.setTextDatum(lgfx::top_left);
+  c.setFont(&fonts::FreeSansBold9pt7b);
+  c.setTextColor(TFT_WHITE, bg);
+  c.drawString("Alarm", 8, 8);
+  c.setFont(&fonts::Font2);
+  c.setTextDatum(lgfx::top_right);
+  c.setTextColor(kAccent, bg);
+  char line[48];
+  std::snprintf(line, sizeof line, "sensitivity %d", alarm_sensitivity_);
+  c.drawString(line, kWidth - 8, 10);
+
+  const char* big = nullptr;
+  const char* small = nullptr;
+  uint16_t big_color = TFT_WHITE;
+  char where[32] = "";
+  if (!sonar_ok_) {
+    big = "audio FAILED", big_color = kError;
+  } else {
+    switch (alarm_state_) {
+      case AlarmState::kCalibrating:
+        big = "keep still...";
+        small = "learning the room";
+        break;
+      case AlarmState::kArmed:
+        big = "ARMED", big_color = kGreen;
+        small = "move slowly...";
+        break;
+      case AlarmState::kSiren: {
+        big = "MOVEMENT!";
+        const int cm = static_cast<int>(alarm_last_m_ * 100.0f + 0.5f);
+        std::snprintf(where, sizeof where, "at %d.%02d m", cm / 100, cm % 100);
+        small = where;
+        break;
+      }
+      case AlarmState::kCooldown:
+        big = "re-arming...";
+        break;
+    }
+  }
+  c.setTextDatum(lgfx::middle_center);
+  c.setFont(&fonts::FreeSansBold12pt7b);
+  c.setTextColor(big_color, bg);
+  c.drawString(big, kWidth / 2, 50);
+  if (small != nullptr) {
+    c.setFont(&fonts::Font2);
+    c.setTextColor(siren ? TFT_WHITE : kDim, bg);
+    c.drawString(small, kWidth / 2, 74);
+  }
+
+  // Motion meter: the threshold sits in the middle; full = twice it.
+  constexpr int kMeterX = 8, kMeterY = 90, kMeterW = kWidth - 16, kMeterH = 10;
+  const float threshold = alarm_threshold(alarm_sensitivity_);
+  const bool live = alarm_state_ == AlarmState::kArmed;
+  float fill = live ? alarm_motion_.score() / (2.0f * threshold) : 0.0f;
+  if (fill > 1.0f) fill = 1.0f;
+  c.drawRect(kMeterX, kMeterY, kMeterW, kMeterH, kDim);
+  const int w = static_cast<int>(fill * static_cast<float>(kMeterW - 2));
+  if (w > 0) {
+    c.fillRect(kMeterX + 1, kMeterY + 1, w, kMeterH - 2, fill >= 0.5f ? kError : kAccent);
+  }
+  c.drawFastVLine(kMeterX + kMeterW / 2, kMeterY - 2, kMeterH + 4, TFT_WHITE);
+
+  c.setFont(&fonts::Font0);
+  c.setTextDatum(lgfx::top_left);
+  c.setTextColor(siren ? TFT_WHITE : kDim, bg);
+  if (alarm_last_m_ >= 0.0f) {
+    const int cm = static_cast<int>(alarm_last_m_ * 100.0f + 0.5f);
+    std::snprintf(line, sizeof line, "alarms %d, last at %d.%02d m", alarm_count_, cm / 100,
+                  cm % 100);
+  } else {
+    std::snprintf(line, sizeof line, "alarms %d", alarm_count_);
+  }
+  c.drawString(line, 8, 108);
+  c.drawString("1-9 sensitivity", 8, 123);
+  c.setTextDatum(lgfx::top_right);
+  c.drawString("del: back", kWidth - 8, 123);
 }

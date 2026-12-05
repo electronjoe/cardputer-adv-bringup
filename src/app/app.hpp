@@ -1,7 +1,8 @@
 // Hello-world app: title, uptime, battery, and a line of typed text.
 // Typing "ir" + Enter opens a Samsung TV remote screen (IR on G44);
 // "mic" + Enter opens a live microphone energy spectrum; "sonar" + Enter
-// opens an acoustic sonar scope (echoes against distance, and movement).
+// opens an acoustic sonar scope (echoes against distance, and movement);
+// "alarm" + Enter arms a sonar motion alarm.
 // Portable: runs unchanged on the device and in the host simulator.
 #pragma once
 
@@ -33,9 +34,23 @@ class App {
   static constexpr int kSonarWarmupFrames = 20;
   // Defaults from the first hardware run: the speaker is ~12 dB stronger in
   // 11-16 kHz, and 50% volume with +24 dB mic gain reads ~30% input.
-  static constexpr int kSonarDefaultVolume = 50;  // % of full scale
+  static constexpr int kSonarDefaultVolume = 80;  // % of full scale
   static constexpr int kSonarDefaultGain = 8;     // 3 dB steps
   static constexpr int kSonarDefaultBand = 1;     // sonar::kBands index
+  // The sonar plot marks the nearest window whose score is above this.
+  static constexpr float kSonarMarkAbove = 3.0f;
+
+  // Alarm: it sounds when the motion score stays above the sensitivity's
+  // threshold for kAlarmTriggerFrames pings (150 ms), then plays a siren for
+  // kAlarmSirenFrames, stays silent for kAlarmCooldownFrames while the room
+  // quietens, and calibrates again.
+  static constexpr int kAlarmTriggerFrames = 3;
+  static constexpr int kAlarmSirenFrames = 60;     // 3 s
+  static constexpr int kAlarmCooldownFrames = 10;  // 0.5 s
+  static constexpr int kAlarmDefaultSensitivity = 8;
+  // Score threshold for sensitivity 1 (least) .. 9 (most sensitive).
+  static float alarm_threshold(int sensitivity);
+  enum class AlarmState { kCalibrating, kArmed, kSiren, kCooldown };
 
   App(hal::Clock& clock, hal::Keyboard& keyboard, hal::Power& power, hal::IrTransmitter& ir,
       hal::Microphone& mic, hal::AudioDuplex& duplex);
@@ -62,6 +77,12 @@ class App {
   bool sonar_mode() const { return sonar_mode_; }
   const sonar::Sonar& sonar() const { return sonar_; }
   const sonar::MotionDetector& sonar_motion() const { return sonar_motion_; }
+  bool alarm_mode() const { return alarm_mode_; }
+  AlarmState alarm_state() const { return alarm_state_; }
+  int alarm_sensitivity() const { return alarm_sensitivity_; }
+  int alarm_count() const { return alarm_count_; }
+  float alarm_last_m() const { return alarm_last_m_; }
+  const sonar::MotionDetector& alarm_motion() const { return alarm_motion_; }
   int sonar_volume() const { return sonar_volume_; }
   int sonar_gain() const { return sonar_gain_; }
   // The last received sonar frame (sonar::kFrame samples).
@@ -85,6 +106,18 @@ class App {
   void on_sonar_key(char base);
   void update_sonar();
   void render_sonar(lgfx::LGFX_Sprite& canvas) const;
+  // Shared by sonar and alarm: start the duplex audio, play chirps / siren /
+  // silence, and turn a received frame into an averaged CIR.
+  bool start_sonar_audio();
+  void play_chirps();
+  void play_siren();
+  void play_silence();
+  bool sonar_ingest();  // true when sonar_avg_ holds a fresh, full average
+  void open_alarm();
+  void on_alarm_key(char base);
+  void update_alarm();
+  void enter_alarm_calibration();
+  void render_alarm(lgfx::LGFX_Sprite& canvas) const;
 
   hal::Clock& clock_;
   hal::Keyboard& keyboard_;
@@ -117,6 +150,18 @@ class App {
   bool sonar_dump_ = false;
   sonar::Sonar sonar_;
   sonar::MotionDetector sonar_motion_{0.05f};
-  std::array<int16_t, sonar::kFrame> sonar_tx_{};
+  sonar::CirAverager sonar_avg_;
+  int sonar_avg_lag_ = -1;                             // lag the average was built at
+  std::array<int16_t, 4 * sonar::kFrame> sonar_tx_{};  // up to 4 frames (siren)
   std::array<int16_t, sonar::kFrame> sonar_rx_{};
+
+  bool alarm_mode_ = false;
+  AlarmState alarm_state_ = AlarmState::kCalibrating;
+  int alarm_sensitivity_ = kAlarmDefaultSensitivity;
+  int alarm_hits_ = 0;    // consecutive pings above the threshold
+  int alarm_frames_ = 0;  // pings spent in the current siren / cooldown
+  int alarm_count_ = 0;
+  float alarm_last_m_ = -1.0f;
+  // Adapts (slow creep is absorbed) only while the score is under threshold.
+  sonar::MotionDetector alarm_motion_{0.1f};
 };

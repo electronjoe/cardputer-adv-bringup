@@ -1,0 +1,18 @@
+# Sonar motion alarm: "alarm" + Enter calibrates, arms, sounds when the
+# person at 1.5 m twitches, then re-arms.
+battery 100
+wait 200
+type alarm
+key enter
+snapshot alarm_calibrating
+wait 1200           # warm-up + averaging + calibration
+snapshot alarm_armed
+key 6               # sensitivity
+person 1503         # a 3 mm twitch
+wait 160
+snapshot alarm_siren
+wait 1200           # siren and cooldown
+wait 1200           # calibrate again
+snapshot alarm_rearmed
+key backspace
+snapshot alarm_back

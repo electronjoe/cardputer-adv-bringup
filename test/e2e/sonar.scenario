@@ -5,7 +5,7 @@ wait 200
 type sonar
 key enter
 snapshot sonar_starting
-wait 800            # warm-up, lock, calibration
+wait 1200           # warm-up, lock, averaging, calibration
 snapshot sonar_still
 person 1504
 wait 32             # two pings later

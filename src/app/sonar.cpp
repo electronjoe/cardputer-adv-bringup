@@ -55,9 +55,17 @@ void Sonar::set_band(int index) {
     chirp_[static_cast<std::size_t>(n)] =
         static_cast<float>(chirp_at(static_cast<double>(n) / kSampleRateHz, band));
   }
-  // Normalise so CIR values are echo amplitudes in sample units.
+  // The receive reference is the chirp tapered by a Hann window: its range
+  // sidelobes (faint copies of each echo at nearby distances) drop from about
+  // -20 to -28 dB, for ~1 dB less sensitivity. Normalised so CIR values are
+  // echo amplitudes in sample units.
   double energy = 0.0;
-  for (float c : chirp_) energy += static_cast<double>(c) * c;
+  for (int n = 0; n < kChirpLen; ++n) {
+    const double c = chirp_[static_cast<std::size_t>(n)];
+    const double hann = 0.5 - 0.5 * sin_turns(static_cast<double>(n) / (kChirpLen - 1) + 0.25);
+    chirp_[static_cast<std::size_t>(n)] = static_cast<float>(c * hann);
+    energy += c * c * hann;
+  }
   for (float& c : chirp_) c = static_cast<float>(c / energy);
 
   // Butterworth high-pass 3 kHz below the band: keeps voices and room noise
@@ -148,6 +156,37 @@ void Sonar::process(const int16_t* rx) {
   }
 }
 
+void CirAverager::reset() { added_ = 0; }
+
+void CirAverager::add(const float* cir) {
+  auto& slot = ring_[static_cast<std::size_t>(added_ % kCount)];
+  for (int k = 0; k < kRangeBins; ++k) slot[static_cast<std::size_t>(k)] = cir[k];
+  ++added_;
+  if (added_ >= 2 * kCount) added_ -= kCount;  // stays "full", never overflows
+  const int n = added_ < kCount ? added_ : kCount;
+  for (int k = 0; k < kRangeBins; ++k) {
+    float sum = 0.0f;
+    for (int i = 0; i < n; ++i)
+      sum += ring_[static_cast<std::size_t>(i)][static_cast<std::size_t>(k)];
+    mean_[static_cast<std::size_t>(k)] = sum / static_cast<float>(n);
+  }
+}
+
+int MotionDetector::nearest_bin(float above) const {
+  if (!calibrated()) return -1;
+  // Also within kNearFraction of the strongest window: a strong change leaks
+  // faint copies (filter sidelobes) to nearby distances, nearer ones included.
+  float peak = 0.0f;
+  for (float s : window_score_) peak = s > peak ? s : peak;
+  const double bar = std::fmax(static_cast<double>(above) * still_score_, peak * kNearFraction);
+  for (int i = 0; i < kWindows; ++i) {
+    if (window_score_[static_cast<std::size_t>(i)] > bar) {
+      return window_bin_[static_cast<std::size_t>(i)];
+    }
+  }
+  return -1;
+}
+
 MotionDetector::MotionDetector(float alpha, float freeze_above)
     : alpha_(alpha), freeze_above_(freeze_above) {}
 
@@ -178,7 +217,8 @@ void MotionDetector::update(const float* cir) {
   }
   // Score each window; keep the worst, and its loudest bin.
   float worst = 0.0f;
-  for (int w = kGateStart; w + kWindowBins <= kRangeBins; w += kWindowBins / 2) {
+  int index = 0;
+  for (int w = kGateStart; w + kWindowBins <= kRangeBins; w += kWindowBins / 2, ++index) {
     double change = 0.0, still = 0.0;
     float most = -1.0f;
     int most_bin = w;
@@ -189,6 +229,8 @@ void MotionDetector::update(const float* cir) {
       if (r * r > most) most = r * r, most_bin = k;
     }
     const float s = static_cast<float>(change / (still > 1e-12 ? still : 1e-12));
+    window_score_[static_cast<std::size_t>(index)] = s;
+    window_bin_[static_cast<std::size_t>(index)] = most_bin;
     if (s > worst) worst = s, strongest_bin_ = most_bin;
   }
   if (frames_ < 3 * kCalibrationFrames) {

@@ -17,7 +17,20 @@ A template for new [M5Stack Cardputer ADV](https://docs.m5stack.com/en/core/Card
 
 - **Simulator and tests:** pass on macOS and Linux. The golden images are byte-identical on both.
 - **Firmware:** builds cleanly in CI and locally.
-- **Hardware:** first run on a real Cardputer ADV on 2026-12-05: the firmware flashes and boots, the on-screen image hash matches the build, the display offset is correct, letters, numbers, symbols, Shift, Backspace and Enter type correctly, the IR remote works a Samsung TV, and the microphone spectrum responds to sound. What still needs confirming on a device is the checklist at the bottom of [resources/HARDWARE.md](resources/HARDWARE.md).
+- **Hardware:** first run on a real Cardputer ADV on 2026-12-05: the firmware flashes and boots, the on-screen image hash matches the build, the display offset is correct, letters, numbers, symbols, Shift, Backspace and Enter type correctly, the IR remote works a Samsung TV, the microphone spectrum responds to sound, and the full-duplex sonar locks and holds. What still needs confirming on a device is the checklist at the bottom of [resources/HARDWARE.md](resources/HARDWARE.md).
+
+## Demo apps
+
+The firmware boots into a hello screen with a line you can type on. Type one of these and press Enter (del goes back):
+
+| Command | What it does |
+|---|---|
+| `ir` | Samsung TV remote over the IR LED: `1`/`0` power on/off, `p` toggle, `=`/`-` volume, `m` mute, `s` source. Worked a real TV. |
+| `mic` | Live microphone energy spectrum: 256-point FFT, 28 bands from 62.5 Hz to 8 kHz. |
+| `sonar` | Acoustic sonar scope: chirps out, echoes in, echo profile from 0 to 2.5 m, with movement in orange. |
+| `alarm` | Sonar motion alarm: arms, sounds a 3 s siren on movement and shows how far away it was. `1`-`9` set sensitivity. |
+
+How the sonar works, what the hardware showed, and how to debug it on the device: [docs/SONAR.md](docs/SONAR.md).
 
 ## Prerequisites
 
@@ -97,6 +110,7 @@ See [CLAUDE.md](CLAUDE.md) for the layout, the rules and the scenario format, an
   - LittleFS: about 4.9 MB
 - **Flashing:** USB-C uses the S3's built-in USB Serial/JTAG, so no driver is needed.
 - **What's running:** the screen shows the git version and `img <hash>`. `make fw` / `make flash` print the matching `image hash:`. `make flash-clean` rebuilds from scratch before flashing.
+- **USB log:** the sonar and alarm log a status line every second. Opening the serial port resets the board, so open it before starting the app (see [docs/SONAR.md](docs/SONAR.md)).
 - **Download mode:** power switch OFF, hold **G0**, plug in USB-C, then release. On macOS, click **Allow** when asked to let the accessory connect. If the screen stays blank after flashing, the chip is still in download mode: unplug USB with the power switch OFF and plug it back in without holding G0.
 
 ## License

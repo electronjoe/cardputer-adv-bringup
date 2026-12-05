@@ -435,26 +435,39 @@ extern "C" void app_main() {
 
   int64_t last_log_us = 0;
   int64_t worst_frame_us = 0;
+  float peak_score = 0.0f;  // highest motion score since the last log line
+  int peak_bin = -1;
   for (;;) {
     const int64_t t0 = esp_timer_get_time();
     M5.update();
     app.update();
     app.render(canvas);
     canvas.pushSprite(0, 0);
-    if (app.sonar_mode()) {
+    if (app.sonar_mode() || app.alarm_mode()) {
       const int64_t t1 = esp_timer_get_time();
       if (t1 - t0 > worst_frame_us) worst_frame_us = t1 - t0;
+      const auto& motion = app.alarm_mode() ? app.alarm_motion() : app.sonar_motion();
+      if (motion.score() > peak_score) {
+        peak_score = motion.score();
+        peak_bin = motion.nearest_bin(App::kSonarMarkAbove);
+      }
       if (t1 - last_log_us > 1000000) {
         const auto& s = app.sonar();
         ESP_LOGI("sonar",
-                 "locked=%d lag=%d in_peak=%d direct=%.1f score=%.2f worst_loop=%lldms "
-                 "frames=%lu slotL=%lld slotR=%lld vol=%d gain=%d band=%d",
-                 s.locked(), s.lag(), s.rx_peak(), static_cast<double>(s.cir()[0]),
-                 static_cast<double>(app.sonar_motion().score()), worst_frame_us / 1000,
-                 static_cast<unsigned long>(duplex.frames()), duplex.slot_energy_[0],
-                 duplex.slot_energy_[1], app.sonar_volume(), app.sonar_gain(), s.band());
+                 "%s locked=%d lag=%d in_peak=%d direct=%.1f score=%.2f peak=%.2f near=%.2fm "
+                 "worst_loop=%lldms frames=%lu vol=%d gain=%d band=%d state=%d sens=%d alarms=%d",
+                 app.alarm_mode() ? "alarm" : "sonar", s.locked(), s.lag(), s.rx_peak(),
+                 static_cast<double>(s.cir()[0]), static_cast<double>(motion.score()),
+                 static_cast<double>(peak_score),
+                 peak_bin >= 0 ? static_cast<double>(sonar::bin_to_m(static_cast<float>(peak_bin)))
+                               : -1.0,
+                 worst_frame_us / 1000, static_cast<unsigned long>(duplex.frames()),
+                 app.sonar_volume(), app.sonar_gain(), s.band(),
+                 static_cast<int>(app.alarm_state()), app.alarm_sensitivity(), app.alarm_count());
         last_log_us = t1;
         worst_frame_us = 0;
+        peak_score = 0.0f;
+        peak_bin = -1;
       }
       if (app.take_sonar_dump()) {
         // One frame as hex int16, 24 per line, between markers.

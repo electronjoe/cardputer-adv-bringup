@@ -215,3 +215,72 @@ TEST(sonar_opens_measures_and_closes) {
   CHECK(!f.app.sonar_mode());
   CHECK(!f.duplex.running);
 }
+
+namespace {
+
+// Advance until the alarm reaches `state` (or give up after `limit` pings).
+bool run_until(Fixture& f, App::AlarmState state, int limit = 400) {
+  for (int i = 0; i < limit; ++i) {
+    if (f.app.alarm_state() == state) return true;
+    f.app.update();
+  }
+  return f.app.alarm_state() == state;
+}
+
+}  // namespace
+
+TEST(alarm_arms_triggers_on_a_twitch_and_rearms) {
+  Fixture f;
+  type(f, "alarm");
+  f.tap(keymap::kEnter);
+  f.app.update();
+  CHECK(f.app.alarm_mode());
+  CHECK(f.app.alarm_state() == App::AlarmState::kCalibrating);
+  CHECK(run_until(f, App::AlarmState::kArmed));
+
+  // A still room stays armed.
+  for (int i = 0; i < 200; ++i) f.app.update();
+  CHECK(f.app.alarm_state() == App::AlarmState::kArmed);
+  CHECK_EQ(f.app.alarm_count(), 0);
+
+  // The person at 1.5 m twitches by 3 mm.
+  f.duplex.set_person_mm(1503);
+  CHECK(run_until(f, App::AlarmState::kSiren, 10));
+  CHECK_EQ(f.app.alarm_count(), 1);
+  CHECK(f.app.alarm_last_m() > 1.40f && f.app.alarm_last_m() < 1.55f);
+
+  // Siren, cooldown, then it learns the room again and re-arms.
+  CHECK(run_until(f, App::AlarmState::kCooldown, App::kAlarmSirenFrames + 1));
+  CHECK(run_until(f, App::AlarmState::kCalibrating, App::kAlarmCooldownFrames + 1));
+  CHECK(run_until(f, App::AlarmState::kArmed));
+  CHECK_EQ(f.app.alarm_count(), 1);
+
+  f.tap(keymap::kBackspace);
+  f.app.update();
+  CHECK(!f.app.alarm_mode());
+  CHECK(!f.duplex.running);
+}
+
+TEST(alarm_sensitivity_keys) {
+  Fixture f;
+  type(f, "alarm");
+  f.tap(keymap::kEnter);
+  f.tap('3');
+  f.app.update();
+  CHECK_EQ(f.app.alarm_sensitivity(), 3);
+  CHECK(App::alarm_threshold(9) < App::alarm_threshold(1));
+  for (int s = 2; s <= 9; ++s) CHECK(App::alarm_threshold(s) < App::alarm_threshold(s - 1));
+}
+
+TEST(alarm_reports_the_nearest_change_not_the_strongest) {
+  Fixture f;
+  type(f, "alarm");
+  f.tap(keymap::kEnter);
+  f.app.update();
+  CHECK(run_until(f, App::AlarmState::kArmed));
+  // A small twitch near (desk at 0.40 m is fixed; the person moves from 1.5
+  // to 0.6 m: the change at 0.6 m comes first, the vacated 1.5 m echo later).
+  f.duplex.set_person_mm(600);
+  CHECK(run_until(f, App::AlarmState::kSiren, 10));
+  CHECK(f.app.alarm_last_m() > 0.50f && f.app.alarm_last_m() < 0.65f);
+}

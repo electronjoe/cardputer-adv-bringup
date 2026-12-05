@@ -12,7 +12,7 @@ The same portable app runs in two places:
 
 Most work should be done and checked in the simulator, which takes seconds. Hardware is only for checking the parts the simulator can't model.
 
-**Hardware status:** the firmware has run on a real Cardputer ADV (first on 2026-12-05). The display, the image hash, most of the keyboard, the IR LED (it works a Samsung TV) and the microphone are confirmed. Other parts are still unchecked: see the open questions at the bottom of `resources/HARDWARE.md`. Don't describe any hardware behaviour as working unless it has been checked on a device and recorded there with status **hw**.
+**Hardware status:** the firmware has run on a real Cardputer ADV (first on 2026-12-05). The display, the image hash, most of the keyboard, the IR LED (it works a Samsung TV), the microphone and full-duplex audio (the sonar locks and holds) are confirmed. Other parts are still unchecked: see the open questions at the bottom of `resources/HARDWARE.md`. Don't describe any hardware behaviour as working unless it has been checked on a device and recorded there with status **hw**.
 
 ## Commands
 
@@ -39,12 +39,13 @@ Most work should be done and checked in the simulator, which takes seconds. Hard
 src/hal/hal.hpp       HAL interfaces: Clock, Keyboard, Power, IrTransmitter, Microphone, AudioDuplex (the only door to hardware)
 src/app/              portable app + keymap (compiled into both host and firmware builds)
 src/drivers/          pure hardware logic with no I/O (e.g. TCA8418 event decoding), host-tested
-src/sim/              host HAL fakes, PNG writer/reader, scenario runner, cardputer-sim CLI
+src/sim/              host HAL fakes (incl. fake_duplex.hpp: a simulated sonar room), PNG writer/reader, scenario runner, cardputer-sim CLI
 firmware/             ESP-IDF project: real HAL implementations + app_main
 bazel/                Bazel helpers (host tools, copts), toolchain notes
 test/unit/            test_*.cpp (tiny built-in harness, test/unit/check.hpp)
 test/e2e/             *.scenario scripts + goldens/*.png
 resources/            HARDWARE.md (facts with sources), INDEX.md, manifest.tsv
+docs/                 SONAR.md: how the sonar/alarm work, hardware findings, on-device debugging
 third_party/          M5GFX, M5Unified as pinned git submodules (do not edit)
 ```
 

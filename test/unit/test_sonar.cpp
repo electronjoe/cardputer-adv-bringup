@@ -114,6 +114,7 @@ TEST(a_3mm_twitch_scores_high_at_its_distance) {
   run(room, s, &m, 2);
   CHECK(m.score() > 20.0f);
   CHECK(near(m.strongest_m(), 1.5, 0.05));
+  CHECK(near(bin_to_m(static_cast<float>(m.nearest_bin(3.0f))), 1.5, 0.08));
 }
 
 TEST(slow_drift_is_absorbed) {

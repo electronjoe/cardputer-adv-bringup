@@ -96,6 +96,25 @@ class Sonar {
   int rx_peak_ = 0;
 };
 
+// Mean of the last kCount CIRs. The room is still from one ping to the next,
+// so averaging keeps the echoes and cuts random noise (4 pings: half the
+// noise amplitude, ~6 dB), at the cost of kCount pings of delay.
+class CirAverager {
+ public:
+  static constexpr int kCount = 4;
+
+  void reset();
+  void add(const float* cir);
+  // True once kCount CIRs have been added since reset().
+  bool full() const { return added_ >= kCount; }
+  const float* mean() const { return mean_.data(); }
+
+ private:
+  std::array<std::array<float, kRangeBins>, kCount> ring_{};
+  std::array<float, kRangeBins> mean_{};
+  int added_ = 0;
+};
+
 // Change detection on the CIR. It first calibrates on still frames: a
 // baseline (the mean CIR), then how much each bin wobbles in a still room.
 // After that, the gate (kGateStart onwards) is scored in windows of
@@ -123,6 +142,11 @@ class MotionDetector {
   // The bin whose residual changed most in the last frame, and its distance.
   int strongest_bin() const { return strongest_bin_; }
   float strongest_m() const { return bin_to_m(static_cast<float>(strongest_bin_)); }
+  // The loudest changed bin in the nearest window scoring above `above`, or
+  // -1 if none does. The nearest change is where the mover is: what it also
+  // disturbs further out (shadowed walls, bounces off it) arrives later.
+  int nearest_bin(float above) const;
+  static constexpr float kNearFraction = 0.01f;  // -20 dB
   const float* baseline() const { return baseline_.data(); }
   // Mean squared residual of each bin in the still room (from calibration):
   // how much that bin wobbles on its own, without any movement.
@@ -135,6 +159,9 @@ class MotionDetector {
   std::array<float, kRangeBins> baseline_{};
   std::array<float, kRangeBins> noise_{};
   double still_score_ = 0.0;
+  static constexpr int kWindows = (kRangeBins - kGateStart - kWindowBins) / (kWindowBins / 2) + 1;
+  std::array<float, kWindows> window_score_{};  // last frame, before / still_score_
+  std::array<int, kWindows> window_bin_{};
   float score_ = 0.0f;
   int strongest_bin_ = 0;
 };
