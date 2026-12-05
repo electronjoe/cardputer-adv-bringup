@@ -75,7 +75,7 @@ The first self-test on hardware should scan this bus and confirm all three addre
 | Peripheral | Pins | Status | Source |
 |---|---|---|---|
 | microSD (SPI) | CS G12, MOSI G14, CLK G40, MISO G39 | doc + src | docs, m5u `_pin_table_sd` |
-| IR transmitter | G44 (also the S3's UART0 RX, `U0RXD`; free because the console uses USB). Assumed active-high. | doc + sch | docs, stamps3 schematic (`G44/Rx`, `U0RXD`) |
+| IR transmitter | G44 (also the S3's UART0 RX, `U0RXD`; free because the console uses USB). Active-high: a Samsung TV responded, so the signal isn't inverted. | doc + sch + hw | docs, stamps3 schematic (`G44/Rx`, `U0RXD`); hw 2026-12-05 |
 | Grove HY2.0-4P (PORT.CUSTOM) | G2 (yellow), G1 (white), 5V, GND | doc + src | docs, m5u `_pin_table_i2c_ex_in` |
 | RGB LED data | G21 (unconfirmed) | src | m5u `_pin_table_other0`; not in the docs pin map |
 
@@ -84,7 +84,7 @@ The first self-test on hardware should scan this bus and confirm all three addre
 - [ ] I2C scan finds 0x18, 0x34, 0x68 on G8/G9.
 - [ ] The TCA8418 remap gives the right key for every keycap (type every key in the hello app). **Partial, hw 2026-12-05:** letters, numbers, Shift, Backspace, Enter and most symbols (plain and shifted) correct. Still to check: Tab, Fn, Ctrl, Opt, Alt. The hello app ignores these keys without showing them, so it needs a key indicator before they can be tested.
 - [x] Display offset and rotation: the hello app's 1-pixel orange border shows on all four edges. **hw 2026-12-05.**
-- [ ] IR LED on G44: where it is on the case (phone camera shows it flashing in the TV remote screen), that it is active-high (it should not glow when idle), and that a Samsung TV responds to `src/drivers/samsung_ir.hpp` codes.
-- [ ] Microphone (ES8311 through M5Unified `M5.Mic`, 16 kHz): the `mic` spectrum screen responds to sound, and real levels fit the screen's -90 to -10 dBFS range (M5Unified's default gain).
+- [x] IR LED on G44 is active-high and a Samsung TV (cruise cabin, remote AA59-00817A) responds to the `src/drivers/samsung_ir.hpp` codes. **hw 2026-12-05.** Where the LED sits on the case is still unknown (a phone camera shows it flashing).
+- [x] Microphone (ES8311 through M5Unified `M5.Mic`, 16 kHz): the `mic` spectrum screen responds to sound, and levels fit its -90 to -10 dBFS range at M5Unified's default gain. **hw 2026-12-05.**
 - [ ] RGB LED on G21.
 - [ ] Battery reading is plausible at full charge, and whether this unit is 1500 or 1750 mAh.

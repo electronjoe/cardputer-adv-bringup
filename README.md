@@ -17,7 +17,7 @@ A template for new [M5Stack Cardputer ADV](https://docs.m5stack.com/en/core/Card
 
 - **Simulator and tests:** pass on macOS and Linux. The golden images are byte-identical on both.
 - **Firmware:** builds cleanly in CI and locally.
-- **Hardware:** first run on a real Cardputer ADV on 2026-12-05: the firmware flashes and boots, the on-screen image hash matches the build, the display offset is correct, and letters, numbers, symbols, Shift, Backspace and Enter type correctly. What still needs confirming on a device is the checklist at the bottom of [resources/HARDWARE.md](resources/HARDWARE.md).
+- **Hardware:** first run on a real Cardputer ADV on 2026-12-05: the firmware flashes and boots, the on-screen image hash matches the build, the display offset is correct, letters, numbers, symbols, Shift, Backspace and Enter type correctly, the IR remote works a Samsung TV, and the microphone spectrum responds to sound. What still needs confirming on a device is the checklist at the bottom of [resources/HARDWARE.md](resources/HARDWARE.md).
 
 ## Prerequisites
 
