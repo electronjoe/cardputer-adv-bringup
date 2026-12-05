@@ -1,0 +1,10 @@
+# Typing, shift, and backspace.
+battery 42
+wait 500
+type Hello ADV!
+snapshot typing_hello
+key backspace
+key ?
+snapshot typing_edited
+key enter
+snapshot typing_cleared

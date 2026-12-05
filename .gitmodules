@@ -1,0 +1,6 @@
+[submodule "third_party/M5GFX"]
+	path = third_party/M5GFX
+	url = https://github.com/m5stack/M5GFX
+[submodule "third_party/M5Unified"]
+	path = third_party/M5Unified
+	url = https://github.com/m5stack/M5Unified

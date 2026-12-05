@@ -1,0 +1,43 @@
+// Hardware abstraction layer: the only way app code reaches the outside world.
+//
+// Rules (enforced by scripts/check-boundaries.sh):
+//  - src/app may include this header and <M5GFX.h> (for drawing into a canvas),
+//    and nothing platform-specific: no esp_*, freertos, driver/, Arduino, M5Unified.
+//  - Time and input come only through these interfaces, never from millis(),
+//    esp_timer or rand(). That keeps the host simulator deterministic.
+#pragma once
+
+#include <cstdint>
+
+namespace hal {
+
+class Clock {
+ public:
+  virtual ~Clock() = default;
+  // Milliseconds since boot. Virtual time in the simulator.
+  virtual uint32_t millis() const = 0;
+};
+
+// A key on the physical 4x14 grid, in logical layout coordinates
+// (row 0 = number row, col 0 = leftmost). See src/app/keymap.hpp.
+struct KeyEvent {
+  uint8_t row;
+  uint8_t col;
+  bool pressed;  // false = released
+};
+
+class Keyboard {
+ public:
+  virtual ~Keyboard() = default;
+  // Returns true and fills `out` while events are queued.
+  virtual bool poll(KeyEvent& out) = 0;
+};
+
+class Power {
+ public:
+  virtual ~Power() = default;
+  // 0..100, or -1 if unknown.
+  virtual int battery_percent() const = 0;
+};
+
+}  // namespace hal

@@ -1,0 +1,4 @@
+# Boot screen after one second.
+battery 87
+wait 1000
+snapshot hello_boot

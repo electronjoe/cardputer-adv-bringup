@@ -1,0 +1,86 @@
+# Cardputer ADV hardware facts
+
+The single source of truth for pins, addresses and parts. Code that hard-codes
+a hardware fact (`src/drivers/`, `firmware/main/`) should match this page.
+
+Every row cites where it came from. **Status** means:
+- **doc**: stated in official M5Stack documentation or a vendor datasheet
+- **src**: stated in pinned M5 library source (`third_party/`, M5Cardputer 1.2.0)
+- **hw**: confirmed on a real device (record the date and how)
+
+Short source names used below:
+- `docs`: `resources/vendor/cardputer-adv-docs-page.txt` (M5 docs PDF, updated 2026-12-04)
+- `sch`: `resources/vendor/cardputer-adv-schematic.txt` (Sch_M5CardputerAdv v1.0)
+- `m5gfx`: `third_party/M5GFX/src/board_detect/m5/generated/esp32s3_board_data.hpp` (0.3.1)
+- `m5u`: `third_party/M5Unified/src/M5Unified.inl` (0.3.1)
+- `m5c`: m5stack/M5Cardputer 1.2.0, `src/utility/Keyboard/KeyboardReader/TCA8418.cpp`
+
+Run `scripts/fetch-resources.sh` to download the `resources/vendor/` files.
+
+## Core
+
+| Fact | Value | Status | Source |
+|---|---|---|---|
+| Module | Stamp-S3A, ESP32-S3FN8 | doc | docs |
+| Flash | 8 MB | doc | docs |
+| PSRAM | none (FN8 = 8 MB in-package flash, no PSRAM) | doc | esp32-s3-datasheet |
+| Battery | 1500 mAh, read through an ADC on G10 (divider ratio 2.0) | doc + src | docs, M5Unified `Power_Class.inl` |
+| Battery note | Docs changelog 2026-07-13: capacity changed from 1750 mAh to 1500 mAh. Earlier units may have 1750 mAh. | doc | docs |
+| Download mode | Power switch OFF, hold G0, connect USB-C, release after power-on | doc | docs |
+| USB | ESP32-S3 built-in USB Serial/JTAG (no driver on macOS; `/dev/cu.usbmodem*`) | doc | esp32-s3-datasheet |
+
+## Display: ST7789V2, 1.14", 240 x 135
+
+| Signal | GPIO | Status | Source |
+|---|---|---|---|
+| Backlight (DISP_BL; doc also lists RGB LED PWR_EN) | G38 | doc + src | docs, m5gfx `cardputer_adv::backlight_gpio` |
+| RST | G33 | doc + src | docs, m5gfx |
+| RS / DC | G34 | doc + src | docs, m5gfx |
+| DAT / MOSI | G35 | doc + src | docs, m5gfx |
+| SCK | G36 | doc + src | docs, m5gfx |
+| CS | G37 | doc + src | docs, m5gfx |
+| Panel memory offset | x 52, y 40 (native 135x240, landscape via rotation 1) | src | m5gfx `specs::cardputer::panel_st7789v2` |
+
+## Internal I2C bus: SDA G8, SCL G9 (I2C port 1)
+
+| Device | Address | Status | Source |
+|---|---|---|---|
+| TCA8418RTWR keyboard controller (INT on G11) | 0x34 | doc + src | docs (pins), m5c (address, INT pin) |
+| ES8311 audio codec | 0x18 | src | espp m5stack-cardputer driver readme |
+| BMI270 IMU | 0x68 | src | espp m5stack-cardputer driver readme |
+
+The first self-test on hardware should scan this bus and confirm all three addresses. Record the result here as **hw**.
+
+## Keyboard (TCA8418)
+
+- 56 keys wired as a **7-row x 8-column** matrix. Source: m5c `matrix(7, 8)`.
+- KEY_EVENT_A byte: bit 7 = pressed, bits 6..0 = key number = row * 10 + col + 1. Source: TI datasheet, m5c.
+- Remap to the logical 4 x 14 layout: logical row = col % 4, logical col = row * 2 + (col > 3). Source: m5c `remap()`. Implemented and unit-tested in `src/drivers/tca8418.hpp`.
+- Logical layout (keycaps): `src/app/keymap.cpp`. Same keycaps as the original Cardputer.
+
+## Audio: ES8311 codec + NS4150B amplifier
+
+| Signal | GPIO | Status | Source |
+|---|---|---|---|
+| I2C SDA / SCL | G8 / G9 | doc | docs |
+| SCLK (I2S BCK) | G41 | doc + src | docs, m5u speaker config |
+| ASDOUT (mic data to the ESP32) | G46 | doc + src | docs, m5u mic config |
+| LRCK (I2S WS) | G43 | doc + src | docs, m5u |
+| DSDIN (speaker data from the ESP32) | G42 | doc + src | docs, m5u |
+
+## Other peripherals
+
+| Peripheral | Pins | Status | Source |
+|---|---|---|---|
+| microSD (SPI) | CS G12, MOSI G14, CLK G40, MISO G39 | doc + src | docs, m5u `_pin_table_sd` |
+| IR transmitter | G44 | doc | docs |
+| Grove HY2.0-4P (PORT.CUSTOM) | G2 (yellow), G1 (white), 5V, GND | doc + src | docs, m5u `_pin_table_i2c_ex_in` |
+| RGB LED data | G21 (unconfirmed) | src | m5u `_pin_table_other0`; not in the docs pin map |
+
+## Open questions (resolve on hardware, then update the table)
+
+- [ ] I2C scan finds 0x18, 0x34, 0x68 on G8/G9.
+- [ ] The TCA8418 remap gives the right key for every keycap (type every key in the hello app).
+- [ ] Display offset and rotation: the hello app's 1-pixel orange border shows on all four edges.
+- [ ] RGB LED on G21.
+- [ ] Battery reading is plausible at full charge, and whether this unit is 1500 or 1750 mAh.

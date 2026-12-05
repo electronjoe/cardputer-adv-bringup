@@ -1,0 +1,9 @@
+# name	url	sha256 (filled by scripts/fetch-resources.sh --pin)
+cardputer-adv-schematic	https://m5stack-doc.oss-cn-shenzhen.aliyuncs.com/1178/Sch_M5CardputerAdv_v1.0_2025_06_20_17_19_58.pdf	9553f5ee22b6e5f29a385388192e42c5ff76f16281b6f7ea9418f7b62a2d48b0
+stamps3-schematic	https://m5stack-doc.oss-cn-shenzhen.aliyuncs.com/1150/Sch_StampS3_v0.3.3.pdf	2f9610aecc5a5d2ee51b33c75df31cf90c7639d2997e7a2bb147ba8d46b46966
+cardputer-adv-product-sheet	https://m5stack-doc.oss-cn-shenzhen.aliyuncs.com/1178/K132-Adv-cardputer-ADV.pdf	6c937ca05e0894e54a3e47abb57e91de1b755dea032fd3f7438ea7a3e34550da
+cardputer-adv-docs-page	https://m5stack.oss-cn-shenzhen.aliyuncs.com/resource/docs/static/pdf/static/en/core/Cardputer-Adv.pdf	2f50aeac1a7d268e67caba68f4decc80552d64915a42989c7f26b93f7d32cd79
+esp32-s3-datasheet	https://www.espressif.com/sites/default/files/documentation/esp32-s3_datasheet_en.pdf	2d5a7cb7fd559d8d972bd88db32669c0196d23f22d7afaafb0f63d099b589a3f
+esp32-s3-trm	https://www.espressif.com/sites/default/files/documentation/esp32-s3_technical_reference_manual_en.pdf	4484bf8a69035ec42a731c58c64ada6fbd1f1618c5559409f134d9ea083f444f
+tca8418-datasheet	https://www.ti.com/lit/ds/symlink/tca8418.pdf	fdd74a30911f0a92a592be42f5f040600ce41609a1ce5d87b287ce435df6a944
+bmi270-datasheet	https://www.bosch-sensortec.com/media/boschsensortec/downloads/datasheets/bst-bmi270-ds000.pdf	0dab40659d3a8598af76a0b2da1fd8a216aeb87254541632c89145f974694af7

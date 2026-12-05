@@ -1,0 +1,14 @@
+# Cardputer ADV: Stamp-S3A (ESP32-S3FN8) - 8 MB flash, no PSRAM.
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# Console over the S3's built-in USB Serial/JTAG (shows up as /dev/cu.usbmodem*).
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+
+CONFIG_FREERTOS_HZ=1000
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+
+# Save a core dump to flash on panic; read it back with `idf.py coredump-info`.
+CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y

@@ -1,0 +1,22 @@
+# Builds and renders
+build/
+out/
+
+# Nix / direnv
+.direnv/
+result
+
+# ESP-IDF
+firmware/sdkconfig
+firmware/sdkconfig.old
+firmware/managed_components/
+firmware/dependencies.lock
+
+# Downloaded datasheets (copyrighted; fetched by scripts/fetch-resources.sh)
+resources/vendor/
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+.claude/settings.local.json

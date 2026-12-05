@@ -1,0 +1,25 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(make check-fast:*)",
+      "Bash(make check:*)",
+      "Bash(make host:*)",
+      "Bash(make host-test:*)",
+      "Bash(make e2e:*)",
+      "Bash(make snapshot:*)",
+      "Bash(make format:*)",
+      "Bash(make format-check:*)",
+      "Bash(make boundaries:*)",
+      "Bash(make fw:*)",
+      "Bash(make fw-size:*)",
+      "Bash(make help:*)",
+      "Bash(scripts/check-boundaries.sh:*)",
+      "Bash(scripts/fetch-resources.sh:*)"
+    ],
+    "ask": [
+      "Bash(make goldens:*)",
+      "Bash(make flash:*)",
+      "Bash(make monitor:*)"
+    ]
+  }
+}
