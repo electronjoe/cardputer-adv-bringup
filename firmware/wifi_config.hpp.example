@@ -1,0 +1,15 @@
+// Template for local WiFi credentials used by the "ping" demo app.
+//
+// Copy this file to firmware/wifi_config.local.hpp and fill in your SSID
+// (and password, if needed). firmware/wifi_config.local.hpp is gitignored so
+// your network credentials are never committed to the repository.
+//
+// Leave kPassword empty ("") for open networks.
+#pragma once
+
+namespace wifi_config {
+
+constexpr const char* kSsid = "YOUR_WIFI_SSID";
+constexpr const char* kPassword = "";
+
+}  // namespace wifi_config

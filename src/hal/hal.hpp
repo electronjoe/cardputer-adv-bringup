@@ -96,4 +96,42 @@ class AudioDuplex {
   virtual void set_mic_gain(int step) = 0;
 };
 
+enum class WifiState {
+  kIdle,
+  kUnconfigured,  // no WiFi SSID compiled in
+  kConnecting,    // joining AP / waiting for DHCP
+  kConnected,     // IP acquired; ICMP ping session running
+  kFailed,        // radio error, AP not found, or auth/association failed
+};
+
+struct WifiStatus {
+  WifiState state = WifiState::kIdle;
+  char ssid[33] = {};    // configured SSID (32 bytes max + NUL)
+  char ip[16] = {};      // local IPv4 string once connected
+  int rssi_dbm = 0;      // AP signal strength in dBm (0 if unknown)
+  char detail[32] = {};  // short failure reason or retry note
+};
+
+struct PingSample {
+  uint16_t seq = 0;     // ICMP sequence number
+  bool ok = false;      // true = echo reply received, false = timed out
+  uint32_t rtt_ms = 0;  // round-trip time in ms (when ok == true)
+  uint8_t ttl = 0;      // IP TTL from the reply (when ok == true)
+};
+
+class WifiPing {
+ public:
+  virtual ~WifiPing() = default;
+  // Join the configured WiFi network and start pinging `target_ip` (e.g.
+  // "8.8.8.8") once an IPv4 address is acquired. Returns false if the stack
+  // cannot start.
+  virtual bool start(const char* target_ip) = 0;
+  virtual void stop() = 0;
+  // Non-blocking snapshot of the current connection state.
+  virtual WifiStatus status() const = 0;
+  // Pop the oldest completed ping result (reply or timeout). Returns false
+  // when none is queued.
+  virtual bool poll_ping(PingSample& out) = 0;
+};
+
 }  // namespace hal

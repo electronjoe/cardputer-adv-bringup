@@ -14,7 +14,8 @@ struct Fixture {
   sim::FakeIr ir;
   sim::FakeMic mic{clock};
   sim::FakeDuplex duplex;
-  App app{clock, keyboard, power, ir, mic, duplex};
+  sim::FakeWifiPing wifi;
+  App app{clock, keyboard, power, ir, mic, duplex, wifi};
 
   void press(char code, bool down) {
     uint8_t row, col;
@@ -322,4 +323,47 @@ TEST(alarm_reports_the_nearest_change_not_the_strongest) {
   f.duplex.set_person_mm(600);
   CHECK(run_until(f, App::AlarmState::kSiren, 10));
   CHECK(f.app.alarm_last_m() > 0.50f && f.app.alarm_last_m() < 0.65f);
+}
+
+TEST(ping_command_opens_joins_collects_stats_and_closes) {
+  Fixture f;
+  f.wifi.set_ssid("TestNet");
+  type(f, "ping");
+  f.tap(keymap::kEnter);
+  f.app.update();
+  CHECK(f.app.ping_mode());
+  CHECK(f.wifi.running);
+  CHECK_EQ(f.wifi.target_ip, std::string("8.8.8.8"));
+  CHECK(f.app.wifi_status().state == hal::WifiState::kConnecting);
+
+  f.wifi.set_connected("10.0.0.42", -58);
+  f.wifi.push_reply(22, 116);
+  f.wifi.push_reply(30, 116);
+  f.wifi.push_timeout();
+  f.app.update();
+  CHECK(f.app.wifi_status().state == hal::WifiState::kConnected);
+  CHECK_EQ(f.app.ping_stats().sent(), 3u);
+  CHECK_EQ(f.app.ping_stats().received(), 2u);
+  CHECK_EQ(f.app.ping_stats().lost(), 1u);
+
+  // "r" while connected resets stats without restarting WiFi.
+  const int starts_before = f.wifi.starts;
+  f.tap('r');
+  f.app.update();
+  CHECK_EQ(f.app.ping_stats().sent(), 0u);
+  CHECK_EQ(f.wifi.starts, starts_before);
+
+  // "r" after a failure retries WiFi.
+  f.wifi.set_failed("no AP");
+  f.app.update();
+  CHECK(f.app.wifi_status().state == hal::WifiState::kFailed);
+  f.tap('r');
+  f.app.update();
+  CHECK_EQ(f.wifi.starts, starts_before + 1);
+  CHECK(f.app.wifi_status().state == hal::WifiState::kConnecting);
+
+  f.tap(keymap::kBackspace);
+  f.app.update();
+  CHECK(!f.app.ping_mode());
+  CHECK(!f.wifi.running);
 }

@@ -23,9 +23,10 @@ IDF_DIR ?= $(HOME)/esp/esp-idf-$(IDF_VERSION)
 # incremental build the version on screen could lag the tree (e.g. no -dirty).
 # Passing it on every call makes idf.py reconfigure whenever it changes.
 FW_VERSION := $(or $(shell git describe --always --tags --dirty 2>/dev/null),unknown)
+WIFI_CONFIG_PRESENT := $(if $(wildcard firmware/wifi_config.local.hpp),1,0)
 idf = $(NIX) bash -c 'source "$(IDF_DIR)/export.sh" >/dev/null && \
       idf.py -C firmware -B $(FW_BUILD) -D SDKCONFIG=$(CURDIR)/$(FW_BUILD)/sdkconfig \
-      -D PROJECT_VER=$(FW_VERSION) $(1)'
+      -D PROJECT_VER=$(FW_VERSION) -D WIFI_CONFIG_PRESENT=$(WIFI_CONFIG_PRESENT) $(1)'
 PORT ?= $(firstword $(wildcard /dev/cu.usbmodem*) $(wildcard /dev/ttyACM*))
 
 FORMAT_FILES := $(shell find src test firmware/main -name '*.cpp' -o -name '*.hpp')

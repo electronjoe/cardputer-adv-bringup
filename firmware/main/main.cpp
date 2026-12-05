@@ -2,6 +2,7 @@
 // Everything interesting lives in src/app and is tested on the host first.
 #include <M5Unified.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -13,10 +14,25 @@
 #include "driver/rmt_tx.h"
 #include "drivers/tca8418.hpp"
 #include "esp_app_desc.h"
+#include "esp_event.h"
 #include "esp_log.h"
+#include "esp_netif.h"
 #include "esp_timer.h"
+#include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "lwip/ip_addr.h"
+#include "nvs_flash.h"
+#include "ping/ping_sock.h"
+
+#if __has_include("../wifi_config.local.hpp")
+#include "../wifi_config.local.hpp"
+#else
+namespace wifi_config {
+constexpr const char* kSsid = "";
+constexpr const char* kPassword = "";
+}  // namespace wifi_config
+#endif
 
 namespace {
 
@@ -403,6 +419,306 @@ class EspDuplex : public hal::AudioDuplex {
   long long slot_energy_[2] = {0, 0};
 };
 
+// WiFi STA + continuous ICMP ping via ESP-IDF's esp_wifi and esp_ping.
+// Credentials come from firmware/wifi_config.local.hpp (gitignored; copied
+// from firmware/wifi_config.hpp.example). The WiFi stack initializes lazily on
+// first start() so other apps boot with zero network overhead.
+class EspWifiPing : public hal::WifiPing {
+ public:
+  bool start(const char* target_ip) override {
+    stop();
+    const char* ssid = wifi_config::kSsid != nullptr ? wifi_config::kSsid : "";
+    const char* pass = wifi_config::kPassword != nullptr ? wifi_config::kPassword : "";
+    if (ssid[0] == '\0') {
+      taskENTER_CRITICAL(&lock_);
+      status_ = {};
+      status_.state = hal::WifiState::kUnconfigured;
+      taskEXIT_CRITICAL(&lock_);
+      ESP_LOGW(kWifiTag,
+               "WiFi SSID not configured; copy firmware/wifi_config.hpp.example to "
+               "firmware/wifi_config.local.hpp");
+      return true;
+    }
+    if (target_ip == nullptr || !ipaddr_aton(target_ip, &target_addr_)) {
+      set_failed("bad target IP");
+      return false;
+    }
+    if (!ensure_init()) {
+      set_failed("wifi init failed");
+      return false;
+    }
+
+    taskENTER_CRITICAL(&lock_);
+    status_ = {};
+    status_.state = hal::WifiState::kConnecting;
+    std::snprintf(status_.ssid, sizeof status_.ssid, "%s", ssid);
+    q_head_ = 0;
+    q_tail_ = 0;
+    retries_ = 0;
+    active_ = true;
+    taskEXIT_CRITICAL(&lock_);
+
+    wifi_config_t cfg = {};
+    const std::size_t ssid_len = std::min(std::strlen(ssid), sizeof cfg.sta.ssid);
+    std::memcpy(cfg.sta.ssid, ssid, ssid_len);
+    const std::size_t pass_len = std::min(std::strlen(pass), sizeof cfg.sta.password);
+    std::memcpy(cfg.sta.password, pass, pass_len);
+    cfg.sta.threshold.authmode = pass_len == 0 ? WIFI_AUTH_OPEN : WIFI_AUTH_WPA2_PSK;
+    cfg.sta.pmf_cfg.capable = true;
+    cfg.sta.pmf_cfg.required = false;
+
+    if (esp_wifi_set_mode(WIFI_MODE_STA) != ESP_OK ||
+        esp_wifi_set_config(WIFI_IF_STA, &cfg) != ESP_OK || esp_wifi_start() != ESP_OK) {
+      active_ = false;
+      set_failed("wifi start failed");
+      return false;
+    }
+    // Disable modem sleep while pinging so RTT reflects the network, not DTIM.
+    esp_wifi_set_ps(WIFI_PS_NONE);
+    ESP_LOGI(kWifiTag, "joining \"%s\" -> ping %s", ssid, target_ip);
+    return true;
+  }
+
+  void stop() override {
+    active_ = false;
+    stop_ping();
+    if (inited_) {
+      esp_wifi_disconnect();
+      esp_wifi_stop();
+    }
+    taskENTER_CRITICAL(&lock_);
+    status_ = {};
+    q_head_ = 0;
+    q_tail_ = 0;
+    taskEXIT_CRITICAL(&lock_);
+  }
+
+  hal::WifiStatus status() const override {
+    taskENTER_CRITICAL(&lock_);
+    const hal::WifiStatus copy = status_;
+    taskEXIT_CRITICAL(&lock_);
+    return copy;
+  }
+
+  bool poll_ping(hal::PingSample& out) override {
+    taskENTER_CRITICAL(&lock_);
+    const bool has = q_head_ != q_tail_;
+    if (has) {
+      out = queue_[q_tail_];
+      q_tail_ = (q_tail_ + 1) % kQueueCap;
+    }
+    taskEXIT_CRITICAL(&lock_);
+    return has;
+  }
+
+ private:
+  static constexpr const char* kWifiTag = "wifi";
+  static constexpr int kMaxRetries = 5;
+  static constexpr std::size_t kQueueCap = 32;
+
+  bool ensure_init() {
+    if (inited_) return true;
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+      if (nvs_flash_erase() != ESP_OK) return false;
+      err = nvs_flash_init();
+    }
+    if (err != ESP_OK) return false;
+    if (esp_netif_init() != ESP_OK) return false;
+    err = esp_event_loop_create_default();
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) return false;
+    if (netif_ == nullptr) netif_ = esp_netif_create_default_wifi_sta();
+    if (netif_ == nullptr) return false;
+    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    if (esp_wifi_init(&cfg) != ESP_OK) return false;
+    if (esp_event_handler_instance_register(WIFI_EVENT, ESP_EVENT_ANY_ID,
+                                            &EspWifiPing::on_wifi_event, this, nullptr) != ESP_OK) {
+      return false;
+    }
+    if (esp_event_handler_instance_register(IP_EVENT, IP_EVENT_STA_GOT_IP,
+                                            &EspWifiPing::on_ip_event, this, nullptr) != ESP_OK) {
+      return false;
+    }
+    inited_ = true;
+    return true;
+  }
+
+  void set_failed(const char* detail) {
+    taskENTER_CRITICAL(&lock_);
+    status_.state = hal::WifiState::kFailed;
+    status_.ip[0] = '\0';
+    status_.rssi_dbm = 0;
+    std::snprintf(status_.detail, sizeof status_.detail, "%s", detail);
+    taskEXIT_CRITICAL(&lock_);
+  }
+
+  void push_sample(const hal::PingSample& s, int rssi) {
+    taskENTER_CRITICAL(&lock_);
+    if (rssi != 0) status_.rssi_dbm = rssi;
+    const std::size_t next = (q_head_ + 1) % kQueueCap;
+    if (next == q_tail_) q_tail_ = (q_tail_ + 1) % kQueueCap;  // drop oldest if full
+    queue_[q_head_] = s;
+    q_head_ = next;
+    taskEXIT_CRITICAL(&lock_);
+  }
+
+  void start_ping() {
+    stop_ping();
+    esp_ping_config_t cfg = ESP_PING_DEFAULT_CONFIG();
+    cfg.target_addr = target_addr_;
+    cfg.count = ESP_PING_COUNT_INFINITE;
+    cfg.interval_ms = 1000;
+    cfg.timeout_ms = 1000;
+    cfg.data_size = 32;
+
+    esp_ping_callbacks_t cbs = {};
+    cbs.cb_args = this;
+    cbs.on_ping_success = &EspWifiPing::on_ping_success;
+    cbs.on_ping_timeout = &EspWifiPing::on_ping_timeout;
+
+    esp_ping_handle_t hdl = nullptr;
+    if (esp_ping_new_session(&cfg, &cbs, &hdl) != ESP_OK) {
+      ESP_LOGE(kWifiTag, "esp_ping_new_session failed");
+      return;
+    }
+    taskENTER_CRITICAL(&lock_);
+    ping_hdl_ = hdl;
+    taskEXIT_CRITICAL(&lock_);
+    if (esp_ping_start(hdl) != ESP_OK) {
+      ESP_LOGE(kWifiTag, "esp_ping_start failed");
+      stop_ping();
+    }
+  }
+
+  void stop_ping() {
+    esp_ping_handle_t hdl = nullptr;
+    taskENTER_CRITICAL(&lock_);
+    hdl = ping_hdl_;
+    ping_hdl_ = nullptr;
+    taskEXIT_CRITICAL(&lock_);
+    if (hdl != nullptr) {
+      esp_ping_stop(hdl);
+      esp_ping_delete_session(hdl);
+    }
+  }
+
+  static void format_reason(uint8_t reason, char* out, std::size_t cap) {
+    switch (reason) {
+      case WIFI_REASON_NO_AP_FOUND:
+        std::snprintf(out, cap, "AP not found");
+        return;
+      case WIFI_REASON_AUTH_FAIL:
+      case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:
+      case WIFI_REASON_HANDSHAKE_TIMEOUT:
+        std::snprintf(out, cap, "auth failed");
+        return;
+      case WIFI_REASON_ASSOC_FAIL:
+        std::snprintf(out, cap, "assoc failed");
+        return;
+      default:
+        std::snprintf(out, cap, "reason %u", static_cast<unsigned>(reason));
+        return;
+    }
+  }
+
+  static void on_wifi_event(void* arg, esp_event_base_t, int32_t event_id, void* event_data) {
+    auto* self = static_cast<EspWifiPing*>(arg);
+    if (!self->active_) return;
+    if (event_id == WIFI_EVENT_STA_START) {
+      esp_wifi_connect();
+    } else if (event_id == WIFI_EVENT_STA_CONNECTED) {
+      taskENTER_CRITICAL(&self->lock_);
+      std::snprintf(self->status_.detail, sizeof self->status_.detail, "DHCP...");
+      taskEXIT_CRITICAL(&self->lock_);
+    } else if (event_id == WIFI_EVENT_STA_DISCONNECTED) {
+      self->stop_ping();
+      const auto* ev = static_cast<const wifi_event_sta_disconnected_t*>(event_data);
+      const uint8_t reason = ev != nullptr ? ev->reason : 0;
+      char reason_str[32];
+      format_reason(reason, reason_str, sizeof reason_str);
+      ESP_LOGW(kWifiTag, "disconnected (%s)", reason_str);
+      if (self->retries_ < kMaxRetries) {
+        ++self->retries_;
+        taskENTER_CRITICAL(&self->lock_);
+        self->status_.state = hal::WifiState::kConnecting;
+        self->status_.ip[0] = '\0';
+        self->status_.rssi_dbm = 0;
+        std::snprintf(self->status_.detail, sizeof self->status_.detail, "retry %d/%d",
+                      self->retries_, kMaxRetries);
+        taskEXIT_CRITICAL(&self->lock_);
+        esp_wifi_connect();
+      } else {
+        self->set_failed(reason_str);
+      }
+    }
+  }
+
+  static void on_ip_event(void* arg, esp_event_base_t, int32_t event_id, void* event_data) {
+    auto* self = static_cast<EspWifiPing*>(arg);
+    if (!self->active_ || event_id != IP_EVENT_STA_GOT_IP) return;
+    const auto* ev = static_cast<const ip_event_got_ip_t*>(event_data);
+    char ip_str[16];
+    std::snprintf(ip_str, sizeof ip_str, IPSTR, IP2STR(&ev->ip_info.ip));
+    wifi_ap_record_t ap = {};
+    const int rssi = esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? ap.rssi : 0;
+    self->retries_ = 0;
+    taskENTER_CRITICAL(&self->lock_);
+    self->status_.state = hal::WifiState::kConnected;
+    std::snprintf(self->status_.ip, sizeof self->status_.ip, "%s", ip_str);
+    self->status_.rssi_dbm = rssi;
+    self->status_.detail[0] = '\0';
+    taskEXIT_CRITICAL(&self->lock_);
+    ESP_LOGI(kWifiTag, "connected ip=%s rssi=%d dBm", ip_str, rssi);
+    self->start_ping();
+  }
+
+  bool is_active_ping(esp_ping_handle_t hdl) const {
+    taskENTER_CRITICAL(&lock_);
+    const bool match = active_ && hdl == ping_hdl_;
+    taskEXIT_CRITICAL(&lock_);
+    return match;
+  }
+
+  static void on_ping_success(esp_ping_handle_t hdl, void* args) {
+    auto* self = static_cast<EspWifiPing*>(args);
+    if (!self->is_active_ping(hdl)) return;
+    uint16_t seq = 0;
+    uint8_t ttl = 0;
+    uint32_t rtt_ms = 0;
+    esp_ping_get_profile(hdl, ESP_PING_PROF_SEQNO, &seq, sizeof seq);
+    esp_ping_get_profile(hdl, ESP_PING_PROF_TTL, &ttl, sizeof ttl);
+    esp_ping_get_profile(hdl, ESP_PING_PROF_TIMEGAP, &rtt_ms, sizeof rtt_ms);
+    wifi_ap_record_t ap = {};
+    const int rssi = esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? ap.rssi : 0;
+    self->push_sample({seq, true, rtt_ms, ttl}, rssi);
+    ESP_LOGI(kWifiTag, "ping seq=%u rtt=%lums ttl=%u rssi=%ddBm", static_cast<unsigned>(seq),
+             static_cast<unsigned long>(rtt_ms), static_cast<unsigned>(ttl), rssi);
+  }
+
+  static void on_ping_timeout(esp_ping_handle_t hdl, void* args) {
+    auto* self = static_cast<EspWifiPing*>(args);
+    if (!self->is_active_ping(hdl)) return;
+    uint16_t seq = 0;
+    esp_ping_get_profile(hdl, ESP_PING_PROF_SEQNO, &seq, sizeof seq);
+    wifi_ap_record_t ap = {};
+    const int rssi = esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? ap.rssi : 0;
+    self->push_sample({seq, false, 0, 0}, rssi);
+    ESP_LOGW(kWifiTag, "ping seq=%u TIMEOUT rssi=%ddBm", static_cast<unsigned>(seq), rssi);
+  }
+
+  mutable portMUX_TYPE lock_ = portMUX_INITIALIZER_UNLOCKED;
+  bool inited_ = false;
+  esp_netif_t* netif_ = nullptr;
+  ip_addr_t target_addr_ = {};
+  std::atomic<bool> active_{false};
+  int retries_ = 0;
+  esp_ping_handle_t ping_hdl_ = nullptr;
+  hal::WifiStatus status_{};
+  hal::PingSample queue_[kQueueCap] = {};
+  std::size_t q_head_ = 0;
+  std::size_t q_tail_ = 0;
+};
+
 // Standard base64 of `n` bytes into `out` (4 * ceil(n / 3) chars + NUL).
 void base64(const uint8_t* in, std::size_t n, char* out) {
   static constexpr char kAlphabet[] =
@@ -473,7 +789,8 @@ extern "C" void app_main() {
 
   static M5Microphone mic;
   static EspDuplex duplex;
-  static App app(clock, keyboard, power, ir, mic, duplex);
+  static EspWifiPing wifi;
+  static App app(clock, keyboard, power, ir, mic, duplex, wifi);
 
   // What is running: the git version (`make` passes `git describe --dirty`) and
   // the first digits of the ELF's SHA-256, which `make fw` / `make flash` print too.

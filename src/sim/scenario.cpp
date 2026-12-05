@@ -24,7 +24,8 @@ struct Sim {
   FakeIr ir;
   FakeMic mic{clock};
   FakeDuplex duplex;
-  App app{clock, keyboard, power, ir, mic, duplex};
+  FakeWifiPing wifi;
+  App app{clock, keyboard, power, ir, mic, duplex, wifi};
   M5Canvas canvas;
 
   Sim() {
@@ -200,6 +201,34 @@ int run_scenario(const std::string& script_path, const RunOptions& opts) {
       sim.duplex.set_person_mm(mm);
     } else if (cmd == "silence") {
       sim.mic.silence();
+    } else if (cmd == "wifi_ssid") {
+      std::string ssid;
+      std::getline(ss >> std::ws, ssid);
+      if (ssid.empty()) return error("wifi_ssid needs an SSID");
+      sim.wifi.set_ssid(ssid);
+    } else if (cmd == "wifi_unconfigured") {
+      sim.wifi.set_ssid("");
+    } else if (cmd == "wifi_connect") {
+      std::string ip;
+      int rssi = 0;
+      if (!(ss >> ip >> rssi)) return error("wifi_connect needs an IP and RSSI dBm");
+      sim.wifi.set_connected(ip, rssi);
+      sim.frame();
+    } else if (cmd == "wifi_fail") {
+      std::string reason;
+      std::getline(ss >> std::ws, reason);
+      sim.wifi.set_failed(reason.empty() ? "no AP" : reason);
+      sim.frame();
+    } else if (cmd == "ping") {
+      uint32_t rtt_ms = 0;
+      uint32_t ttl = 116;
+      if (!(ss >> rtt_ms)) return error("ping needs RTT in ms (and optional TTL)");
+      ss >> ttl;
+      sim.wifi.push_reply(rtt_ms, static_cast<uint8_t>(ttl));
+      sim.frame();
+    } else if (cmd == "ping_timeout") {
+      sim.wifi.push_timeout();
+      sim.frame();
     } else if (cmd == "snapshot") {
       std::string name;
       if (!(ss >> name)) return error("snapshot needs a name");

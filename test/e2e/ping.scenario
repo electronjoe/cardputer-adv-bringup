@@ -1,0 +1,30 @@
+# Ping mode: unconfigured notice, joining WiFi, live RTT chart & stats, del back.
+battery 92
+wait 500
+wifi_unconfigured
+type ping
+key enter
+snapshot ping_unconfigured
+key backspace
+
+wifi_ssid DemoGuestWiFi
+type ping
+key enter
+wait 1200
+snapshot ping_joining
+
+wifi_connect 10.12.34.56 -58
+ping 24 116
+ping 28 116
+ping 21 116
+ping 45 116
+ping 26 116
+ping_timeout
+ping 32 116
+ping 84 116
+ping 29 116
+ping 23 116
+snapshot ping_live
+
+key backspace
+snapshot ping_back

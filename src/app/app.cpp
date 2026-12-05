@@ -9,8 +9,14 @@
 #include "keymap.hpp"
 
 App::App(hal::Clock& clock, hal::Keyboard& keyboard, hal::Power& power, hal::IrTransmitter& ir,
-         hal::Microphone& mic, hal::AudioDuplex& duplex)
-    : clock_(clock), keyboard_(keyboard), power_(power), ir_(ir), mic_(mic), duplex_(duplex) {
+         hal::Microphone& mic, hal::AudioDuplex& duplex, hal::WifiPing& wifi)
+    : clock_(clock),
+      keyboard_(keyboard),
+      power_(power),
+      ir_(ir),
+      mic_(mic),
+      duplex_(duplex),
+      wifi_(wifi) {
   bars_db_.fill(spectrum::kFloorDb);
   sonar_.set_band(kSonarDefaultBand);
 }
@@ -57,6 +63,7 @@ void App::update() {
   if (mic_mode_) update_mic();
   if (sonar_mode_) update_sonar();
   if (alarm_mode_) update_alarm();
+  if (ping_mode_) update_ping();
 }
 
 void App::on_key(const hal::KeyEvent& ev) {
@@ -79,6 +86,10 @@ void App::on_key(const hal::KeyEvent& ev) {
     on_alarm_key(base);
     return;
   }
+  if (ping_mode_) {
+    on_ping_key(base);
+    return;
+  }
   if (mic_mode_) {
     if (base == keymap::kBackspace) {
       mic_.stop();
@@ -95,6 +106,7 @@ void App::on_key(const hal::KeyEvent& ev) {
     if (typed_ == "mic" || typed_ == "MIC") open_mic();
     if (typed_ == "sonar" || typed_ == "SONAR") open_sonar();
     if (typed_ == "alarm" || typed_ == "ALARM") open_alarm();
+    if (typed_ == "ping" || typed_ == "PING") open_ping();
     typed_.clear();
   } else if (ch >= ' ' && ch <= '~') {
     if (typed_.size() >= kMaxTyped) typed_.erase(0, 1);
@@ -137,6 +149,10 @@ void App::render(lgfx::LGFX_Sprite& c) const {
     render_alarm(c);
     return;
   }
+  if (ping_mode_) {
+    render_ping(c);
+    return;
+  }
 
   c.setTextDatum(lgfx::top_left);
   c.setFont(&fonts::FreeSansBold9pt7b);
@@ -173,7 +189,7 @@ void App::render(lgfx::LGFX_Sprite& c) const {
   c.drawString(shown.c_str(), 20, 92);
 
   c.setTextColor(kDim, kBg);
-  c.drawString(shift_held_ ? "SHIFT" : "ir, mic, sonar or alarm + enter", 8, 114);
+  c.drawString(shift_held_ ? "SHIFT" : "ir, mic, sonar, alarm, ping", 8, 114);
 }
 
 void App::render_ir(lgfx::LGFX_Sprite& c) const {
@@ -783,6 +799,241 @@ void App::render_alarm(lgfx::LGFX_Sprite& c) const {
   }
   c.drawString(line, 8, 108);
   c.drawString("1-9 sensitivity", 8, 123);
+  c.setTextDatum(lgfx::top_right);
+  c.drawString("del: back", kWidth - 8, 123);
+}
+
+void App::open_ping() {
+  ping_mode_ = true;
+  ping_stats_.reset();
+  ping_start_ms_ = clock_.millis();
+  wifi_ok_ = wifi_.start(kPingTarget);
+  wifi_status_ = wifi_.status();
+}
+
+void App::on_ping_key(char base) {
+  if (base == keymap::kBackspace) {
+    wifi_.stop();
+    ping_mode_ = false;
+  } else if (base == 'r') {
+    if (!wifi_ok_ || wifi_status_.state == hal::WifiState::kFailed) {
+      wifi_.stop();
+      ping_stats_.reset();
+      ping_start_ms_ = clock_.millis();
+      wifi_ok_ = wifi_.start(kPingTarget);
+      wifi_status_ = wifi_.status();
+    } else {
+      ping_stats_.reset();
+    }
+  }
+}
+
+void App::update_ping() {
+  wifi_status_ = wifi_.status();
+  hal::PingSample sample{};
+  for (int guard = 0; guard < 32; ++guard) {
+    if (!wifi_.poll_ping(sample)) break;
+    ping_stats_.record(sample);
+  }
+}
+
+void App::render_ping(lgfx::LGFX_Sprite& c) const {
+  constexpr uint16_t kGreen = 0x07E0;
+  constexpr uint16_t kGuide = 0x2104;
+  constexpr int kPlotLeft = 8;
+  constexpr int kPlotW = kWidth - 16;  // 224 px = 56 bars * 4 px
+  constexpr int kPlotTop = 49;
+  constexpr int kPlotBottom = 85;
+  constexpr int kBarPitch = 4;
+  static_assert(kPlotW == static_cast<int>(ping_stats::kHistory) * kBarPitch,
+                "one bar slot per history entry");
+
+  c.setTextDatum(lgfx::top_left);
+  c.setFont(&fonts::FreeSansBold9pt7b);
+  c.setTextColor(TFT_WHITE, kBg);
+  c.drawString("Ping", 8, 7);
+
+  c.setFont(&fonts::Font2);
+  c.setTextDatum(lgfx::top_right);
+  c.setTextColor(kAccent, kBg);
+  c.drawString(kPingTarget, kWidth - 8, 8);
+
+  char line[64];
+  const hal::WifiState st = wifi_status_.state;
+  const bool failed = !wifi_ok_ || st == hal::WifiState::kFailed;
+
+  // Row A: SSID on the left, RSSI or connection state on the right.
+  c.setFont(&fonts::Font0);
+  c.setTextDatum(lgfx::top_left);
+  if (st == hal::WifiState::kUnconfigured) {
+    c.setTextColor(kError, kBg);
+    c.drawString("SSID not set", 8, 28);
+  } else {
+    std::string ssid = wifi_status_.ssid;
+    if (ssid.size() > 24) ssid = ssid.substr(0, 22) + "..";
+    c.setTextColor(TFT_WHITE, kBg);
+    c.drawString(ssid.empty() ? "(no SSID)" : ssid.c_str(), 8, 28);
+  }
+
+  c.setTextDatum(lgfx::top_right);
+  if (st == hal::WifiState::kConnected && wifi_status_.rssi_dbm != 0) {
+    const uint16_t rssi_color = wifi_status_.rssi_dbm >= -65   ? kGreen
+                                : wifi_status_.rssi_dbm >= -80 ? kAccent
+                                                               : kError;
+    c.setTextColor(rssi_color, kBg);
+    std::snprintf(line, sizeof line, "%d dBm", wifi_status_.rssi_dbm);
+    c.drawString(line, kWidth - 8, 28);
+  } else if (st == hal::WifiState::kConnected) {
+    c.setTextColor(kGreen, kBg);
+    c.drawString("connected", kWidth - 8, 28);
+  } else if (st == hal::WifiState::kConnecting) {
+    c.setTextColor(kAccent, kBg);
+    c.drawString("joining...", kWidth - 8, 28);
+  } else if (st == hal::WifiState::kUnconfigured) {
+    c.setTextColor(kError, kBg);
+    c.drawString("unconfigured", kWidth - 8, 28);
+  } else if (failed) {
+    c.setTextColor(kError, kBg);
+    c.drawString("failed", kWidth - 8, 28);
+  }
+
+  // Row B: local IP / elapsed / failure detail on the left, TTL or retry note on the right.
+  c.setTextDatum(lgfx::top_left);
+  if (st == hal::WifiState::kConnected && wifi_status_.ip[0] != '\0') {
+    c.setTextColor(kDim, kBg);
+    std::snprintf(line, sizeof line, "ip %s", wifi_status_.ip);
+    c.drawString(line, 8, 38);
+  } else if (st == hal::WifiState::kConnecting) {
+    const uint32_t elapsed = clock_.millis() - ping_start_ms_;
+    c.setTextColor(kDim, kBg);
+    std::snprintf(line, sizeof line, "elapsed %lu.%lus", static_cast<unsigned long>(elapsed / 1000),
+                  static_cast<unsigned long>((elapsed / 100) % 10));
+    c.drawString(line, 8, 38);
+  } else if (st == hal::WifiState::kUnconfigured) {
+    c.setTextColor(kDim, kBg);
+    c.drawString("firmware/wifi_config.local.hpp", 8, 38);
+  } else if (failed && wifi_status_.detail[0] != '\0') {
+    c.setTextColor(kError, kBg);
+    c.drawString(wifi_status_.detail, 8, 38);
+  }
+
+  c.setTextDatum(lgfx::top_right);
+  c.setTextColor(kDim, kBg);
+  if (ping_stats_.received() > 0) {
+    std::snprintf(line, sizeof line, "ttl %u", static_cast<unsigned>(ping_stats_.last_ttl()));
+    c.drawString(line, kWidth - 8, 38);
+  } else if (st == hal::WifiState::kConnecting && wifi_status_.detail[0] != '\0') {
+    c.drawString(wifi_status_.detail, kWidth - 8, 38);
+  }
+
+  // Live RTT bar chart (newest on the right; red full-height bar = timeout).
+  c.drawFastHLine(kPlotLeft, kPlotBottom, kPlotW, kDim);
+
+  const std::size_t count = ping_stats_.history_count();
+  if (count == 0) {
+    c.setTextDatum(lgfx::middle_center);
+    if (st == hal::WifiState::kUnconfigured) {
+      c.setFont(&fonts::Font0);
+      c.setTextColor(kDim, kBg);
+      c.drawString("Copy wifi_config.hpp.example", kWidth / 2, 61);
+      c.drawString("to wifi_config.local.hpp", kWidth / 2, 73);
+    } else {
+      c.setFont(&fonts::Font2);
+      const char* msg = !wifi_ok_                          ? "WiFi start FAILED"
+                        : st == hal::WifiState::kFailed    ? "WiFi disconnected"
+                        : st == hal::WifiState::kConnected ? "Waiting for reply..."
+                                                           : "Joining WiFi...";
+      c.setTextColor(failed ? kError : kDim, kBg);
+      c.drawString(msg, kWidth / 2, (kPlotTop + kPlotBottom) / 2);
+    }
+  } else {
+    c.drawFastHLine(kPlotLeft, (kPlotTop + kPlotBottom) / 2, kPlotW, kGuide);
+    const uint32_t scale = ping_stats_.scale_ms();
+    const int plot_h = kPlotBottom - kPlotTop;
+    for (std::size_t i = 0; i < count; ++i) {
+      const ping_stats::Entry e = ping_stats_.history(i);
+      const int slot = static_cast<int>(ping_stats::kHistory - count + i);
+      const int x = kPlotLeft + slot * kBarPitch;
+      if (!e.ok) {
+        c.fillRect(x, kPlotTop, kBarPitch - 1, plot_h, kError);
+      } else {
+        int h = static_cast<int>((static_cast<uint64_t>(e.rtt_ms) * plot_h + scale / 2) / scale);
+        if (h < 2) h = 2;
+        if (h > plot_h) h = plot_h;
+        c.fillRect(x, kPlotBottom - h, kBarPitch - 1, h, kAccent);
+      }
+    }
+    c.setFont(&fonts::Font0);
+    c.setTextDatum(lgfx::top_left);
+    c.setTextColor(kDim, kBg);
+    std::snprintf(line, sizeof line, "%lums", static_cast<unsigned long>(scale));
+    c.drawString(line, kPlotLeft, kPlotTop);
+  }
+
+  // Live statistics rows.
+  c.setFont(&fonts::Font0);
+  c.setTextDatum(lgfx::top_left);
+  if (!ping_stats_.has_sample()) {
+    c.setTextColor(kDim, kBg);
+    c.drawString("last --", 8, 90);
+  } else if (ping_stats_.last_ok()) {
+    c.setTextColor(TFT_WHITE, kBg);
+    std::snprintf(line, sizeof line, "last %lums",
+                  static_cast<unsigned long>(ping_stats_.last_rtt_ms()));
+    c.drawString(line, 8, 90);
+  } else {
+    c.setTextColor(kError, kBg);
+    c.drawString("last TIMEOUT", 8, 90);
+  }
+
+  c.setTextColor(kDim, kBg);
+  if (ping_stats_.received() >= 2) {
+    const int jit10 = static_cast<int>(ping_stats_.jitter_ms() * 10.0f + 0.5f);
+    std::snprintf(line, sizeof line, "jit %d.%dms", jit10 / 10, jit10 % 10);
+  } else {
+    std::snprintf(line, sizeof line, "jit --");
+  }
+  c.drawString(line, 92, 90);
+
+  c.setTextDatum(lgfx::top_right);
+  if (ping_stats_.sent() > 0) {
+    const int loss10 = static_cast<int>(ping_stats_.loss_pct() * 10.0f + 0.5f);
+    c.setTextColor(ping_stats_.lost() > 0 ? kError : kGreen, kBg);
+    std::snprintf(line, sizeof line, "loss %d.%d%%", loss10 / 10, loss10 % 10);
+  } else {
+    c.setTextColor(kDim, kBg);
+    std::snprintf(line, sizeof line, "loss --");
+  }
+  c.drawString(line, kWidth - 8, 90);
+
+  c.setTextDatum(lgfx::top_left);
+  c.setTextColor(kDim, kBg);
+  if (ping_stats_.received() > 0) {
+    const int avg10 = static_cast<int>(ping_stats_.avg_rtt_ms() * 10.0f + 0.5f);
+    std::snprintf(line, sizeof line, "min %lu  avg %d.%d  max %lu ms",
+                  static_cast<unsigned long>(ping_stats_.min_rtt_ms()), avg10 / 10, avg10 % 10,
+                  static_cast<unsigned long>(ping_stats_.max_rtt_ms()));
+  } else {
+    std::snprintf(line, sizeof line, "min --  avg --  max --");
+  }
+  c.drawString(line, 8, 101);
+
+  std::snprintf(line, sizeof line, "tx %lu  rx %lu  drop %lu",
+                static_cast<unsigned long>(ping_stats_.sent()),
+                static_cast<unsigned long>(ping_stats_.received()),
+                static_cast<unsigned long>(ping_stats_.lost()));
+  c.drawString(line, 8, 112);
+
+  if (ping_stats_.has_sample()) {
+    c.setTextDatum(lgfx::top_right);
+    std::snprintf(line, sizeof line, "seq %u", static_cast<unsigned>(ping_stats_.last_seq()));
+    c.drawString(line, kWidth - 8, 112);
+    c.setTextDatum(lgfx::top_left);
+  }
+
+  if (st != hal::WifiState::kUnconfigured) {
+    c.drawString(failed ? "r: retry" : "r: reset", 8, 123);
+  }
   c.setTextDatum(lgfx::top_right);
   c.drawString("del: back", kWidth - 8, 123);
 }

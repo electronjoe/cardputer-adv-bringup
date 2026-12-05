@@ -29,6 +29,9 @@ The firmware boots into a hello screen with a line you can type on. Type one of 
 | `mic` | Live microphone energy spectrum: 256-point FFT, 28 bands from 62.5 Hz to 8 kHz. |
 | `sonar` | Acoustic sonar scope: chirps out, echoes in, echo profile from 0 to 2.5 m, with movement in orange. |
 | `alarm` | Sonar motion alarm: arms, sounds a 3 s siren on movement and shows how far away it was. `1`-`9` set sensitivity. |
+| `ping` | Joins WiFi and runs live ICMP pings to `8.8.8.8` with a rolling RTT chart, RSSI, min/avg/max, jitter, and loss %. `r` resets stats (or retries on failure). |
+
+**WiFi credentials (`ping`):** copy `firmware/wifi_config.hpp.example` to `firmware/wifi_config.local.hpp` (gitignored) and set `kSsid` (and `kPassword`, or leave empty for open networks) before running `make fw` / `make flash`. Building without it prints a CMake warning and leaves WiFi unconfigured.
 
 How the sonar works, what the hardware showed, and how to debug it on the device: [docs/SONAR.md](docs/SONAR.md).
 

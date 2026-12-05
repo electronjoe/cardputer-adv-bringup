@@ -16,6 +16,9 @@ firmware/sdkconfig.old
 firmware/managed_components/
 firmware/dependencies.lock
 
+# Local WiFi credentials (copied from firmware/wifi_config.hpp.example; never commit)
+firmware/wifi_config.local.hpp
+
 # Downloaded datasheets (copyrighted; fetched by scripts/fetch-resources.sh)
 resources/vendor/
 

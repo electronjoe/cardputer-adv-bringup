@@ -2,7 +2,8 @@
 // Typing "ir" + Enter opens a Samsung TV remote screen (IR on G44);
 // "mic" + Enter opens a live microphone energy spectrum; "sonar" + Enter
 // opens an acoustic sonar scope (echoes against distance, and movement);
-// "alarm" + Enter arms a sonar motion alarm.
+// "alarm" + Enter arms a sonar motion alarm; "ping" + Enter joins WiFi and
+// runs live ICMP ping statistics to 8.8.8.8.
 // Portable: runs unchanged on the device and in the host simulator.
 #pragma once
 
@@ -13,6 +14,7 @@
 #include <string>
 
 #include "hal/hal.hpp"
+#include "ping_stats.hpp"
 #include "sonar.hpp"
 #include "spectrum.hpp"
 
@@ -57,8 +59,10 @@ class App {
   static float alarm_threshold(int sensitivity);
   enum class AlarmState { kCalibrating, kArmed, kSiren, kCooldown };
 
+  static constexpr const char* kPingTarget = "8.8.8.8";
+
   App(hal::Clock& clock, hal::Keyboard& keyboard, hal::Power& power, hal::IrTransmitter& ir,
-      hal::Microphone& mic, hal::AudioDuplex& duplex);
+      hal::Microphone& mic, hal::AudioDuplex& duplex, hal::WifiPing& wifi);
 
   // Drain input and advance state. Call once per frame.
   void update();
@@ -111,6 +115,9 @@ class App {
     sonar_dump_ = false;
     return d;
   }
+  bool ping_mode() const { return ping_mode_; }
+  const hal::WifiStatus& wifi_status() const { return wifi_status_; }
+  const ping_stats::PingStats& ping_stats() const { return ping_stats_; }
 
  private:
   void on_key(const hal::KeyEvent& ev);
@@ -136,6 +143,10 @@ class App {
   void update_alarm();
   void enter_alarm_calibration();
   void render_alarm(lgfx::LGFX_Sprite& canvas) const;
+  void open_ping();
+  void on_ping_key(char base);
+  void update_ping();
+  void render_ping(lgfx::LGFX_Sprite& canvas) const;
 
   hal::Clock& clock_;
   hal::Keyboard& keyboard_;
@@ -143,6 +154,7 @@ class App {
   hal::IrTransmitter& ir_;
   hal::Microphone& mic_;
   hal::AudioDuplex& duplex_;
+  hal::WifiPing& wifi_;
   std::string typed_;
   bool shift_held_ = false;
   std::string build_version_;
@@ -189,4 +201,10 @@ class App {
   float alarm_last_m_ = -1.0f;
   // Adapts (slow creep is absorbed) only while the score is under threshold.
   sonar::MotionDetector alarm_motion_{0.1f};
+
+  bool ping_mode_ = false;
+  bool wifi_ok_ = true;
+  uint32_t ping_start_ms_ = 0;
+  hal::WifiStatus wifi_status_{};
+  ping_stats::PingStats ping_stats_;
 };

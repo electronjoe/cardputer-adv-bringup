@@ -8,12 +8,14 @@ cc_library(
     srcs = [
         "app.cpp",
         "keymap.cpp",
+        "ping_stats.cpp",
         "sonar.cpp",
         "spectrum.cpp",
     ],
     hdrs = [
         "app.hpp",
         "keymap.hpp",
+        "ping_stats.hpp",
         "sonar.hpp",
         "spectrum.hpp",
     ],

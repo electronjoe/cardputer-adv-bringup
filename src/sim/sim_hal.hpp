@@ -1,7 +1,9 @@
 // Host implementations of the HAL: virtual time, scripted input, fake battery.
 #pragma once
 
+#include <cstdio>
 #include <deque>
+#include <string>
 #include <vector>
 
 #include "hal/hal.hpp"
@@ -126,6 +128,79 @@ class FakeMic : public hal::Microphone {
   uint32_t last_ms_ = 0;
   double sine_[1024];
   std::vector<Tone> tones_;
+};
+
+// Scripted WiFi connection and ICMP ping replies for the host simulator.
+class FakeWifiPing : public hal::WifiPing {
+ public:
+  bool start(const char* target) override {
+    ++starts;
+    target_ip = target != nullptr ? target : "";
+    queue_.clear();
+    seq_ = 0;
+    status_ = {};
+    if (!ok) {
+      running = false;
+      status_.state = hal::WifiState::kFailed;
+      std::snprintf(status_.detail, sizeof status_.detail, "init error");
+      return false;
+    }
+    running = true;
+    if (ssid.empty()) {
+      status_.state = hal::WifiState::kUnconfigured;
+      return true;
+    }
+    std::snprintf(status_.ssid, sizeof status_.ssid, "%s", ssid.c_str());
+    status_.state = hal::WifiState::kConnecting;
+    return true;
+  }
+
+  void stop() override {
+    running = false;
+    status_ = {};
+    queue_.clear();
+  }
+
+  hal::WifiStatus status() const override { return status_; }
+
+  bool poll_ping(hal::PingSample& out) override {
+    if (queue_.empty()) return false;
+    out = queue_.front();
+    queue_.pop_front();
+    return true;
+  }
+
+  void set_ssid(const std::string& s) { ssid = s; }
+
+  void set_connected(const std::string& ip, int rssi_dbm) {
+    status_.state = hal::WifiState::kConnected;
+    std::snprintf(status_.ssid, sizeof status_.ssid, "%s", ssid.c_str());
+    std::snprintf(status_.ip, sizeof status_.ip, "%s", ip.c_str());
+    status_.rssi_dbm = rssi_dbm;
+    status_.detail[0] = '\0';
+  }
+
+  void set_failed(const std::string& detail) {
+    status_.state = hal::WifiState::kFailed;
+    std::snprintf(status_.detail, sizeof status_.detail, "%s", detail.c_str());
+  }
+
+  void push_reply(uint32_t rtt_ms, uint8_t ttl = 116) {
+    queue_.push_back({++seq_, true, rtt_ms, ttl});
+  }
+
+  void push_timeout() { queue_.push_back({++seq_, false, 0, 0}); }
+
+  std::string ssid = "SimWiFi";
+  std::string target_ip;
+  bool running = false;
+  bool ok = true;
+  int starts = 0;
+
+ private:
+  hal::WifiStatus status_{};
+  std::deque<hal::PingSample> queue_;
+  uint16_t seq_ = 0;
 };
 
 }  // namespace sim
