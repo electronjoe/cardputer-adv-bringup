@@ -11,7 +11,8 @@ struct Fixture {
   sim::ScriptedKeyboard keyboard;
   sim::FakePower power;
   sim::FakeIr ir;
-  App app{clock, keyboard, power, ir};
+  sim::FakeMic mic{clock};
+  App app{clock, keyboard, power, ir, mic};
 
   void press(char code, bool down) {
     uint8_t row, col;
@@ -150,4 +151,38 @@ TEST(shifted_remote_key_sends_the_same_code) {
   f.app.update();
   CHECK_EQ(f.ir.sends, 1);
   CHECK_EQ(last_ir_word(f), 0xE0E0E01Fu);  // volume up
+}
+
+TEST(mic_and_enter_opens_the_spectrum_and_del_closes_it) {
+  Fixture f;
+  type(f, "mic");
+  f.tap(keymap::kEnter);
+  f.app.update();
+  CHECK(f.app.mic_mode());
+  CHECK(f.mic.running);
+
+  f.tap(keymap::kBackspace);
+  f.app.update();
+  CHECK(!f.app.mic_mode());
+  CHECK(!f.mic.running);
+}
+
+TEST(spectrum_follows_the_mic) {
+  Fixture f;
+  f.mic.add_tone(2000, 8000);
+  type(f, "mic");
+  f.tap(keymap::kEnter);
+  f.app.update();
+  for (int i = 0; i < 20; ++i) {
+    f.clock.advance(16);
+    f.app.update();
+  }
+  CHECK_EQ(f.app.analyzer().peak_hz(), 2000u);
+
+  f.mic.silence();
+  for (int i = 0; i < 20; ++i) {
+    f.clock.advance(16);
+    f.app.update();
+  }
+  CHECK_EQ(f.app.analyzer().peak_hz(), 0u);
 }

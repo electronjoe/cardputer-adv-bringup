@@ -8,10 +8,12 @@ cc_library(
     srcs = [
         "app.cpp",
         "keymap.cpp",
+        "spectrum.cpp",
     ],
     hdrs = [
         "app.hpp",
         "keymap.hpp",
+        "spectrum.hpp",
     ],
     copts = WARNINGS,
     strip_include_prefix = "/src",  # #include "app/app.hpp"

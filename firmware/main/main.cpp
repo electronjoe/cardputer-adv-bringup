@@ -2,6 +2,8 @@
 // Everything interesting lives in src/app and is tested on the host first.
 #include <M5Unified.h>
 
+#include <atomic>
+#include <cstring>
 #include <vector>
 
 #include "app/app.hpp"
@@ -146,6 +148,57 @@ class RmtIrTransmitter : public hal::IrTransmitter {
   std::vector<rmt_symbol_word_t> symbols_;
 };
 
+// The ES8311 microphone through M5Unified (I2S on G41/G43/G46, see
+// resources/HARDWARE.md). Two buffers alternate: while the app reads one, the
+// capture task fills the other. It shares the I2S bus with the speaker, so the
+// speaker is stopped first.
+class M5Microphone : public hal::Microphone {
+ public:
+  bool start() override {
+    M5.Speaker.end();
+    for (auto& r : ready_) r.store(false);
+    M5.Mic.setBufferReleaseCallback(this, &M5Microphone::on_filled);
+    if (!M5.Mic.begin()) return false;
+    next_ = 0;
+    running_ = M5.Mic.record(buf_[0], kChunk, hal::kMicSampleRateHz) &&
+               M5.Mic.record(buf_[1], kChunk, hal::kMicSampleRateHz);
+    return running_;
+  }
+
+  void stop() override {
+    M5.Mic.end();
+    running_ = false;
+  }
+
+  std::size_t read(int16_t* out, std::size_t max) override {
+    std::size_t n = 0;
+    while (running_ && n + kChunk <= max && ready_[next_].load(std::memory_order_acquire)) {
+      ready_[next_].store(false);
+      std::memcpy(out + n, buf_[next_], sizeof buf_[next_]);
+      n += kChunk;
+      M5.Mic.record(buf_[next_], kChunk, hal::kMicSampleRateHz);
+      next_ ^= 1;
+    }
+    return n;
+  }
+
+ private:
+  static constexpr std::size_t kChunk = 256;  // 16 ms at 16 kHz
+
+  // Runs on M5Unified's capture task when a buffer is full.
+  static void on_filled(void* self, void* data, size_t) {
+    auto* mic = static_cast<M5Microphone*>(self);
+    for (int i = 0; i < 2; ++i) {
+      if (data == mic->buf_[i]) mic->ready_[i].store(true, std::memory_order_release);
+    }
+  }
+
+  int16_t buf_[2][kChunk] = {};
+  std::atomic<bool> ready_[2] = {};
+  int next_ = 0;
+  bool running_ = false;
+};
+
 }  // namespace
 
 extern "C" void app_main() {
@@ -165,7 +218,8 @@ extern "C" void app_main() {
   static RmtIrTransmitter ir;
   if (!ir.begin()) ESP_LOGE(kTag, "IR transmitter on G%d failed to start", RmtIrTransmitter::kPin);
 
-  static App app(clock, keyboard, power, ir);
+  static M5Microphone mic;
+  static App app(clock, keyboard, power, ir, mic);
 
   // What is running: the git version (`make` passes `git describe --dirty`) and
   // the first digits of the ELF's SHA-256, which `make fw` / `make flash` print too.

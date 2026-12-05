@@ -1,14 +1,17 @@
 // Hello-world app: title, uptime, battery, and a line of typed text.
-// Typing "ir" + Enter opens a Samsung TV remote screen (IR on G44).
+// Typing "ir" + Enter opens a Samsung TV remote screen (IR on G44);
+// "mic" + Enter opens a live microphone energy spectrum.
 // Portable: runs unchanged on the device and in the host simulator.
 #pragma once
 
 #include <M5GFX.h>
 
+#include <array>
 #include <cstddef>
 #include <string>
 
 #include "hal/hal.hpp"
+#include "spectrum.hpp"
 
 class App {
  public:
@@ -21,7 +24,11 @@ class App {
   // IR frames per key press: a short burst, like a real remote's tap.
   static constexpr int kIrRepeats = 2;
 
-  App(hal::Clock& clock, hal::Keyboard& keyboard, hal::Power& power, hal::IrTransmitter& ir);
+  // Spectrum bars fall at most this many dB per frame (they rise at once).
+  static constexpr float kBarFallDb = 1.5f;
+
+  App(hal::Clock& clock, hal::Keyboard& keyboard, hal::Power& power, hal::IrTransmitter& ir,
+      hal::Microphone& mic);
 
   // Drain input and advance state. Call once per frame.
   void update();
@@ -40,16 +47,22 @@ class App {
   bool shift_held() const { return shift_held_; }
   bool ir_mode() const { return ir_mode_; }
   int ir_sends() const { return ir_sends_; }
+  bool mic_mode() const { return mic_mode_; }
+  const spectrum::Analyzer& analyzer() const { return analyzer_; }
 
  private:
   void on_key(const hal::KeyEvent& ev);
   void on_ir_key(char base);
   void render_ir(lgfx::LGFX_Sprite& canvas) const;
+  void open_mic();
+  void update_mic();
+  void render_mic(lgfx::LGFX_Sprite& canvas) const;
 
   hal::Clock& clock_;
   hal::Keyboard& keyboard_;
   hal::Power& power_;
   hal::IrTransmitter& ir_;
+  hal::Microphone& mic_;
   std::string typed_;
   bool shift_held_ = false;
   std::string build_version_;
@@ -60,4 +73,9 @@ class App {
   bool ir_ok_ = true;
   const char* ir_label_ = nullptr;  // last button sent; nullptr = none yet
   uint32_t ir_code_ = 0;
+
+  bool mic_mode_ = false;
+  bool mic_ok_ = true;
+  spectrum::Analyzer analyzer_;
+  std::array<float, spectrum::kBands> bars_db_{};  // displayed, with fall-off
 };

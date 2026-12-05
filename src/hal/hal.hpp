@@ -55,4 +55,18 @@ class IrTransmitter {
   virtual bool send(const IrPulse* pulses, std::size_t count, uint32_t carrier_hz, int repeats) = 0;
 };
 
+// Mono 16-bit audio at kMicSampleRateHz.
+constexpr uint32_t kMicSampleRateHz = 16000;
+
+class Microphone {
+ public:
+  virtual ~Microphone() = default;
+  // Start or stop capturing. start() returns false if the mic can't start.
+  virtual bool start() = 0;
+  virtual void stop() = 0;
+  // Copy up to `max` captured samples, oldest first, without blocking.
+  // Returns how many were copied (0 when none are ready).
+  virtual std::size_t read(int16_t* out, std::size_t max) = 0;
+};
+
 }  // namespace hal

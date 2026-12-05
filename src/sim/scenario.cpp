@@ -21,7 +21,8 @@ struct Sim {
   ScriptedKeyboard keyboard;
   FakePower power;
   FakeIr ir;
-  App app{clock, keyboard, power, ir};
+  FakeMic mic{clock};
+  App app{clock, keyboard, power, ir, mic};
   M5Canvas canvas;
 
   Sim() {
@@ -186,6 +187,13 @@ int run_scenario(const std::string& script_path, const RunOptions& opts) {
       std::string version, hash;
       if (!(ss >> version >> hash)) return error("build needs a version and a hash");
       sim.app.set_build_info(version, hash);
+    } else if (cmd == "tone") {
+      uint32_t hz = 0;
+      int amplitude = 0;
+      if (!(ss >> hz >> amplitude)) return error("tone needs a frequency and an amplitude");
+      sim.mic.add_tone(hz, amplitude);
+    } else if (cmd == "silence") {
+      sim.mic.silence();
     } else if (cmd == "snapshot") {
       std::string name;
       if (!(ss >> name)) return error("snapshot needs a name");

@@ -7,6 +7,8 @@
 //   type <text>        press each character of <text> (rest of the line)
 //   battery <0-100>    set the fake battery level
 //   build <ver> <hash> set the firmware version and image hash shown top-right
+//   tone <hz> <amp>    add a sine tone (amplitude 0-32767) to the fake mic
+//   silence            remove all tones
 //   snapshot <name>    render and write <name>.png
 //
 // With a golden directory, each snapshot is compared byte-for-byte against

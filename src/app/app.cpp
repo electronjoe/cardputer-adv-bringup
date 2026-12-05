@@ -6,8 +6,11 @@
 #include "drivers/samsung_ir.hpp"
 #include "keymap.hpp"
 
-App::App(hal::Clock& clock, hal::Keyboard& keyboard, hal::Power& power, hal::IrTransmitter& ir)
-    : clock_(clock), keyboard_(keyboard), power_(power), ir_(ir) {}
+App::App(hal::Clock& clock, hal::Keyboard& keyboard, hal::Power& power, hal::IrTransmitter& ir,
+         hal::Microphone& mic)
+    : clock_(clock), keyboard_(keyboard), power_(power), ir_(ir), mic_(mic) {
+  bars_db_.fill(spectrum::kFloorDb);
+}
 
 namespace {
 
@@ -48,6 +51,7 @@ void App::set_build_info(std::string version, std::string image_hash) {
 void App::update() {
   hal::KeyEvent ev{};
   while (keyboard_.poll(ev)) on_key(ev);
+  if (mic_mode_) update_mic();
 }
 
 void App::on_key(const hal::KeyEvent& ev) {
@@ -62,12 +66,20 @@ void App::on_key(const hal::KeyEvent& ev) {
     on_ir_key(base);
     return;
   }
+  if (mic_mode_) {
+    if (base == keymap::kBackspace) {
+      mic_.stop();
+      mic_mode_ = false;
+    }
+    return;
+  }
 
   const char ch = keymap::translate(ev.row, ev.col, shift_held_);
   if (ch == keymap::kBackspace) {
     if (!typed_.empty()) typed_.pop_back();
   } else if (ch == keymap::kEnter) {
     if (typed_ == "ir" || typed_ == "IR") ir_mode_ = true;
+    if (typed_ == "mic" || typed_ == "MIC") open_mic();
     typed_.clear();
   } else if (ch >= ' ' && ch <= '~') {
     if (typed_.size() >= kMaxTyped) typed_.erase(0, 1);
@@ -96,6 +108,10 @@ void App::render(lgfx::LGFX_Sprite& c) const {
   c.drawRect(0, 0, kWidth, kHeight, kAccent);  // 1px border: catches panel offset bugs
   if (ir_mode_) {
     render_ir(c);
+    return;
+  }
+  if (mic_mode_) {
+    render_mic(c);
     return;
   }
 
@@ -134,7 +150,7 @@ void App::render(lgfx::LGFX_Sprite& c) const {
   c.drawString(shown.c_str(), 20, 92);
 
   c.setTextColor(kDim, kBg);
-  c.drawString(shift_held_ ? "SHIFT" : "type something (ir+enter: TV)", 8, 114);
+  c.drawString(shift_held_ ? "SHIFT" : "type ir or mic, then enter", 8, 114);
 }
 
 void App::render_ir(lgfx::LGFX_Sprite& c) const {
@@ -167,4 +183,109 @@ void App::render_ir(lgfx::LGFX_Sprite& c) const {
   c.setTextColor(kDim, kBg);
   std::snprintf(line, sizeof line, "IR on G44, 38 kHz, %d sent", ir_sends_);
   c.drawString(line, 8, 112);
+}
+
+void App::open_mic() {
+  mic_mode_ = true;
+  analyzer_.clear();
+  bars_db_.fill(spectrum::kFloorDb);
+  mic_ok_ = mic_.start();
+}
+
+void App::update_mic() {
+  int16_t chunk[spectrum::kFftSize];
+  bool fresh = false;
+  for (int guard = 0; guard < 16; ++guard) {
+    const std::size_t n = mic_.read(chunk, spectrum::kFftSize);
+    if (n == 0) break;
+    analyzer_.push(chunk, n);
+    fresh = true;
+  }
+  if (!fresh) return;
+  analyzer_.compute();
+  for (int b = 0; b < spectrum::kBands; ++b) {
+    float& shown = bars_db_[static_cast<std::size_t>(b)];
+    const float now = analyzer_.band_db(b);
+    shown = now > shown - kBarFallDb ? now : shown - kBarFallDb;
+  }
+}
+
+void App::render_mic(lgfx::LGFX_Sprite& c) const {
+  // Bars span kBottomDb..kTopDb dBFS over kBarsTop..kBarsBottom.
+  constexpr float kTopDb = -10.0f;
+  constexpr float kBottomDb = -90.0f;
+  constexpr int kBarsTop = 32;
+  constexpr int kBarsBottom = 110;
+  constexpr int kBarPitch = 8;
+  constexpr int kBarsLeft = (kWidth - spectrum::kBands * kBarPitch) / 2;
+
+  c.setTextDatum(lgfx::top_left);
+  c.setFont(&fonts::FreeSansBold9pt7b);
+  c.setTextColor(TFT_WHITE, kBg);
+  c.drawString("Mic spectrum", 8, 8);
+
+  char line[48];
+  c.setFont(&fonts::Font2);
+  c.setTextDatum(lgfx::top_right);
+  const uint32_t hz = analyzer_.peak_hz();
+  if (!mic_ok_) {
+    c.setTextColor(kError, kBg);
+    c.drawString("mic FAILED", kWidth - 8, 10);
+  } else if (hz == 0) {
+    c.setTextColor(kDim, kBg);
+    c.drawString("quiet", kWidth - 8, 10);
+  } else {
+    c.setTextColor(kAccent, kBg);
+    if (hz >= 1000) {
+      std::snprintf(line, sizeof line, "peak %lu.%lu kHz", static_cast<unsigned long>(hz / 1000),
+                    static_cast<unsigned long>((hz % 1000) / 100));
+    } else {
+      std::snprintf(line, sizeof line, "peak %lu Hz", static_cast<unsigned long>(hz));
+    }
+    c.drawString(line, kWidth - 8, 10);
+  }
+
+  // Faint guide lines every 20 dB.
+  for (int db = -30; db >= -70; db -= 20) {
+    const int y = kBarsBottom - static_cast<int>((static_cast<float>(db) - kBottomDb) /
+                                                 (kTopDb - kBottomDb) * (kBarsBottom - kBarsTop));
+    c.drawFastHLine(kBarsLeft, y, spectrum::kBands * kBarPitch, 0x2104);
+  }
+  for (int b = 0; b < spectrum::kBands; ++b) {
+    float db = bars_db_[static_cast<std::size_t>(b)];
+    if (db > kTopDb) db = kTopDb;
+    const int h =
+        db <= kBottomDb
+            ? 0
+            : static_cast<int>((db - kBottomDb) / (kTopDb - kBottomDb) * (kBarsBottom - kBarsTop));
+    if (h > 0) {
+      c.fillRect(kBarsLeft + b * kBarPitch + 1, kBarsBottom - h, kBarPitch - 2, h, kAccent);
+    }
+  }
+  c.drawFastHLine(kBarsLeft, kBarsBottom, spectrum::kBands * kBarPitch, kDim);
+
+  // Frequency labels under the band that holds each frequency.
+  c.setFont(&fonts::Font0);
+  c.setTextColor(kDim, kBg);
+  c.setTextDatum(lgfx::top_center);
+  struct Label {
+    uint32_t hz;
+    const char* text;
+  };
+  for (const Label& l : {Label{125, "125"}, Label{500, "500"}, Label{1000, "1k"}, Label{2000, "2k"},
+                         Label{4000, "4k"}, Label{7500, "8k"}}) {
+    const int b = spectrum::band_of_hz(l.hz);
+    if (b >= 0) c.drawString(l.text, kBarsLeft + b * kBarPitch + kBarPitch / 2, kBarsBottom + 3);
+  }
+
+  c.setTextDatum(lgfx::top_left);
+  const float level = analyzer_.level_db();
+  if (level <= spectrum::kFloorDb) {
+    std::snprintf(line, sizeof line, "level -- dBFS");
+  } else {
+    std::snprintf(line, sizeof line, "level %d dBFS", static_cast<int>(level - 0.5f));
+  }
+  c.drawString(line, 8, 123);
+  c.setTextDatum(lgfx::top_right);
+  c.drawString("del: back", kWidth - 8, 123);
 }

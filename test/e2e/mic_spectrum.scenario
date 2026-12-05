@@ -1,0 +1,16 @@
+# Microphone spectrum: "mic" + Enter opens it, del goes back.
+battery 100
+wait 500
+type mic
+key enter
+wait 300
+snapshot mic_quiet
+tone 440 6000       # A4
+tone 3000 1500      # quieter, higher
+wait 300
+snapshot mic_two_tones
+silence
+wait 200            # bars fall 1.5 dB per frame
+snapshot mic_falling
+key backspace
+snapshot mic_back
