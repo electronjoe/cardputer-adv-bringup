@@ -1,0 +1,22 @@
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+
+# Pure hardware logic with no I/O (portable: see CLAUDE.md rule 1).
+cc_library(
+    name = "drivers",
+    hdrs = ["tca8418.hpp"],
+    strip_include_prefix = "/src",  # #include "drivers/tca8418.hpp"
+    visibility = ["//visibility:public"],
+    deps = ["//src/hal"],
+)
+
+filegroup(
+    name = "cc_files",
+    srcs = glob(
+        [
+            "**/*.cpp",
+            "**/*.hpp",
+        ],
+        allow_empty = True,
+    ),
+    visibility = ["//scripts:__pkg__"],
+)

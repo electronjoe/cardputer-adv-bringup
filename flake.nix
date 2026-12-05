@@ -18,6 +18,10 @@
             poppler-utils  # pdftotext, for resources/
             python3        # ESP-IDF's installer and scripts
             git
+            # Bazel build (MODULE.bazel). bazelisk downloads the Bazel release pinned in
+            # .bazelversion; the `bazel` wrapper lets people and CI type `bazel`.
+            bazelisk
+            (writeShellScriptBin "bazel" ''exec ${bazelisk}/bin/bazelisk "$@"'')
           ] ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isDarwin [
             # M5GFX's macOS desktop backend (tests still draw headless into
             # M5Canvas). Linux uses M5GFX's framebuffer backend instead.

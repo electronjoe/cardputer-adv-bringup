@@ -1,0 +1,6 @@
+build
+out
+.direnv
+# Built as @m5gfx (MODULE.bazel), or only by ESP-IDF.
+third_party/M5GFX
+third_party/M5Unified

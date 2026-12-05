@@ -8,12 +8,17 @@ cd "$(dirname "$0")/.."
 portable=(src/app src/drivers)
 fail=0
 
-if grep -rnE '#include *[<"](esp_|freertos/|driver/|soc/|hal/[a-z0-9_]+_ll|Arduino|M5Unified|SDL)' "${portable[@]}"; then
+# List files with `find -L` rather than `grep -r`: under `bazel test` they are
+# runfiles symlinks, which grep's recursion skips (GNU and BSD alike).
+files=()
+while IFS= read -r f; do files+=("$f"); done < <(find -L "${portable[@]}" -type f | sort)
+
+if grep -HnE '#include *[<"](esp_|freertos/|driver/|soc/|hal/[a-z0-9_]+_ll|Arduino|M5Unified|SDL)' "${files[@]}"; then
   echo "^ platform header in portable code (only hal/hal.hpp and <M5GFX.h> are allowed)" >&2
   fail=1
 fi
 
-if grep -rnE '(^|[^.>:_[:alnum:]]|::)(millis|micros|esp_timer_get_time|rand|srand|time|clock|vTaskDelay|delay)[[:space:]]*\(' "${portable[@]}"; then
+if grep -HnE '(^|[^.>:_[:alnum:]]|::)(millis|micros|esp_timer_get_time|rand|srand|time|clock|vTaskDelay|delay)[[:space:]]*\(' "${files[@]}"; then
   echo "^ direct time/random/delay call in portable code (use hal::Clock)" >&2
   fail=1
 fi

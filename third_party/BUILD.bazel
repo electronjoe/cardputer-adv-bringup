@@ -1,0 +1,5 @@
+# third_party/ holds pinned git submodules (don't edit them; see CLAUDE.md).
+# M5GFX is built as the external repo @m5gfx with m5gfx.BUILD (see MODULE.bazel).
+# M5Unified is only used by the ESP-IDF firmware, so Bazel doesn't build it.
+
+exports_files(["m5gfx.BUILD"])

@@ -1,0 +1,4 @@
+# Root package. The host build lives in //src/..., //test/... and //third_party;
+# `bazel test //...` is the equivalent of `make check-fast`.
+
+exports_files([".clang-format"])

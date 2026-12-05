@@ -1,0 +1,38 @@
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
+# Lint checks from `make check-fast`, as tests. Both scripts cd to the repo root
+# (their parent directory), which under `bazel test` is the runfiles tree, so
+# they see exactly the files listed in `data`.
+
+PORTABLE = [
+    "//src/app:cc_files",
+    "//src/drivers:cc_files",
+]
+
+# = make boundaries
+sh_test(
+    name = "check_boundaries",
+    size = "small",
+    srcs = ["check-boundaries.sh"],
+    data = PORTABLE,
+)
+
+# = make format-check (same files: C++ under src, test and firmware/main)
+CC_FILES = PORTABLE + [
+    "//firmware:cc_files",
+    "//src/hal:cc_files",
+    "//src/sim:cc_files",
+    "//test/unit:cc_files",
+]
+
+sh_test(
+    name = "check_format",
+    size = "small",
+    srcs = ["check-format.sh"],
+    args = ["$(rootpaths %s)" % f for f in CC_FILES],
+    data = CC_FILES + [
+        "//:.clang-format",
+        "@host_tools//:clang-format",
+    ],
+    env = {"CLANG_FORMAT": "$(rootpath @host_tools//:clang-format)"},
+)

@@ -1,0 +1,24 @@
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+
+# The firmware stays on ESP-IDF (idf.py + CMake). This is only a convenience:
+#   bazel run //firmware                  # = make fw
+#   bazel run //firmware -- flash monitor # = make flash monitor
+# It runs `make` in the source tree with your environment, so it is exactly as
+# (un)hermetic as `make fw`: ESP-IDF, its toolchain and Python env come from
+# ~/esp and ~/.espressif, not from Bazel. Bazel does not cache or track it.
+sh_binary(
+    name = "firmware",
+    srcs = ["make.sh"],
+)
+
+filegroup(
+    name = "cc_files",
+    srcs = glob(
+        [
+            "main/**/*.cpp",
+            "main/**/*.hpp",
+        ],
+        allow_empty = True,
+    ),
+    visibility = ["//scripts:__pkg__"],
+)

@@ -1,0 +1,54 @@
+# Bazel build of the host simulator and tests. Mirrors CMakeLists.txt.
+#
+#   bazel test //...                         # = make check-fast
+#   bazel run //test/e2e:update_goldens      # = make goldens
+#   bazel run //test/e2e:snapshot            # = make snapshot
+#   bazel run //firmware                     # = make fw (ESP-IDF, not hermetic)
+#
+# Run inside the Nix dev shell (direnv or `nix develop`): the C++ toolchain is
+# Bazel's auto-configured one, which picks up the shell's CC (clang on macOS,
+# gcc on Linux). See bazel/TOOLCHAIN.md for the hermetic options.
+module(name = "cardputer_adv_bringup")
+
+bazel_dep(name = "platforms", version = "1.1.0")
+bazel_dep(name = "rules_cc", version = "0.2.29")
+bazel_dep(name = "rules_shell", version = "0.10.0")
+
+# Tools the Nix dev shell puts on PATH, made visible to Bazel as labels:
+#   @host_sdl2//:sdl2              SDL2 headers + libs from pkg-config (macOS only)
+#   @host_tools//:clang-format     the shell's clang-format
+host = use_extension("//bazel:host.bzl", "host")
+use_repo(host, "host_sdl2", "host_tools")
+
+# --- Third-party sources -----------------------------------------------------
+# M5GFX and M5Unified stay git submodules in third_party/ for now, because the
+# ESP-IDF firmware build uses the same checkout. @m5gfx wraps the submodule in
+# place. Being an external repo, its headers are -isystem (external_include_paths
+# in .bazelrc), like CMake's SYSTEM include.
+new_local_repository = use_repo_rule("@bazel_tools//tools/build_defs/repo:local.bzl", "new_local_repository")
+
+new_local_repository(
+    name = "m5gfx",
+    build_file = "//third_party:m5gfx.BUILD",
+    path = "third_party/M5GFX",
+)
+
+# Neither upstream repo ships a MODULE.bazel. Once the firmware no longer needs
+# the checkout, the only change is to swap the rule above for:
+#
+#   http_archive = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive")
+#   http_archive(
+#       name = "m5gfx",
+#       urls = ["https://github.com/m5stack/M5GFX/archive/504242a08f9f0518455596316cd83e92c66aeb10.tar.gz"],
+#       strip_prefix = "M5GFX-504242a08f9f0518455596316cd83e92c66aeb10",
+#       integrity = "sha256-...",
+#       build_file = "//third_party:m5gfx.BUILD",
+#   )
+#
+# git_repository (same load path, .../repo:git.bzl) also works, with
+# `commit = "504242a0..."` instead of urls/integrity, but http_archive is
+# preferred: it is checksummed and lands in Bazel's repository cache.
+# git_override only applies to a bazel_dep, which needs a MODULE.bazel in the
+# upstream repo; it would take `patches = [...]` adding MODULE.bazel and
+# BUILD.bazel, so it is the worse fit here. M5Unified is not used by the host
+# build at all, so it would only matter if the firmware moved to Bazel.

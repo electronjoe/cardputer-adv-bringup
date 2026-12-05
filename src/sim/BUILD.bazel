@@ -1,0 +1,45 @@
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("//bazel:copts.bzl", "WARNINGS")
+
+# Host-side HAL fakes, PNG writer/reader and scenario runner.
+cc_library(
+    name = "sim",
+    srcs = [
+        "png.cpp",
+        "scenario.cpp",
+    ],
+    hdrs = [
+        "png.hpp",
+        "scenario.hpp",
+        "sim_hal.hpp",
+    ],
+    copts = WARNINGS,
+    strip_include_prefix = "/src",  # #include "sim/png.hpp"
+    visibility = ["//test:__subpackages__"],
+    deps = [
+        "//src/app",
+        "//src/hal",
+        "@m5gfx",
+    ],
+)
+
+cc_binary(
+    name = "cardputer-sim",
+    srcs = ["main.cpp"],
+    copts = WARNINGS,
+    visibility = ["//test:__subpackages__"],
+    deps = [":sim"],
+)
+
+filegroup(
+    name = "cc_files",
+    srcs = glob(
+        [
+            "**/*.cpp",
+            "**/*.hpp",
+        ],
+        allow_empty = True,
+    ),
+    visibility = ["//scripts:__pkg__"],
+)

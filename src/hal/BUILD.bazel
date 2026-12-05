@@ -1,0 +1,21 @@
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+
+# HAL interfaces: the only door to hardware.
+cc_library(
+    name = "hal",
+    hdrs = ["hal.hpp"],
+    strip_include_prefix = "/src",  # #include "hal/hal.hpp"
+    visibility = ["//visibility:public"],
+)
+
+filegroup(
+    name = "cc_files",
+    srcs = glob(
+        [
+            "**/*.cpp",
+            "**/*.hpp",
+        ],
+        allow_empty = True,
+    ),
+    visibility = ["//scripts:__pkg__"],
+)

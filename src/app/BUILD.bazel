@@ -1,0 +1,35 @@
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("//bazel:copts.bzl", "WARNINGS")
+
+# Portable app logic. The same sources are compiled into the firmware
+# (firmware/main/CMakeLists.txt), so deps here stay limited to the HAL and M5GFX.
+cc_library(
+    name = "app",
+    srcs = [
+        "app.cpp",
+        "keymap.cpp",
+    ],
+    hdrs = [
+        "app.hpp",
+        "keymap.hpp",
+    ],
+    copts = WARNINGS,
+    strip_include_prefix = "/src",  # #include "app/app.hpp"
+    visibility = ["//visibility:public"],
+    deps = [
+        "//src/hal",
+        "@m5gfx",
+    ],
+)
+
+filegroup(
+    name = "cc_files",
+    srcs = glob(
+        [
+            "**/*.cpp",
+            "**/*.hpp",
+        ],
+        allow_empty = True,
+    ),
+    visibility = ["//scripts:__pkg__"],
+)

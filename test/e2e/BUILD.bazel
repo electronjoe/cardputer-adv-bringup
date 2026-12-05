@@ -1,0 +1,53 @@
+load("@rules_shell//shell:sh_binary.bzl", "sh_binary")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
+
+SIM = "//src/sim:cardputer-sim"
+
+SCENARIOS = glob(["*.scenario"])
+
+GOLDENS = glob(["goldens/*.png"])
+
+# Each *.scenario renders snapshots compared byte-for-byte against goldens/.
+# Renders and .diff.png files land in bazel-testlogs/test/e2e/<name>/test.outputs/.
+[
+    sh_test(
+        name = scenario[:-len(".scenario")],
+        size = "small",
+        srcs = ["run_scenario.sh"],
+        args = [
+            "$(rootpath %s)" % SIM,
+            "$(rootpath %s)" % scenario,
+            package_name() + "/goldens",
+        ],
+        data = [
+            SIM,
+            scenario,
+        ] + GOLDENS,
+    )
+    for scenario in SCENARIOS
+]
+
+# `bazel run //test/e2e:update_goldens` = `make goldens`: overwrite
+# test/e2e/goldens/*.png in the source tree with the current renders.
+# Only run it after looking at the renders (CLAUDE.md rule 3).
+sh_binary(
+    name = "update_goldens",
+    srcs = ["render.sh"],
+    args = [
+        "update",
+        "$(rootpath %s)" % SIM,
+    ] + ["$(rootpath %s)" % s for s in SCENARIOS],
+    data = [SIM] + SCENARIOS,
+)
+
+# `bazel run //test/e2e:snapshot` = `make snapshot`: render every scenario
+# to out/*.png and out/*@4x.png in the source tree.
+sh_binary(
+    name = "snapshot",
+    srcs = ["render.sh"],
+    args = [
+        "snapshot",
+        "$(rootpath %s)" % SIM,
+    ] + ["$(rootpath %s)" % s for s in SCENARIOS],
+    data = [SIM] + SCENARIOS,
+)

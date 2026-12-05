@@ -2,6 +2,10 @@
 build/
 out/
 
+# Bazel (convenience symlinks; personal flags)
+/bazel-*
+/user.bazelrc
+
 # Nix / direnv
 .direnv/
 result
